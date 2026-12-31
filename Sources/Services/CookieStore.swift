@@ -107,6 +107,11 @@ enum CookieStore {
         try? FileManager.default.removeItem(at: fileURL)
     }
 
+    static func cliArguments() -> [String] {
+        guard isEnabled && hasCookieFile else { return [] }
+        return ["--cookies", fileURL.path]
+    }
+
     /// Merges WKHTTPCookieStore cookies into Netscape `cookies.txt` and returns total saved count.
     @discardableResult
     static func mergeHTTPCookies(_ cookies: [HTTPCookie]) throws -> Int {

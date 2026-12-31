@@ -36,6 +36,7 @@ struct ReEXApp: App {
         _ = AppPathConfig.shared
         _ = RevolverBackgroundDownloadManager.shared
         ReEXExtensionRegistry.shared.loadOptionalExtensionsIfPresent()
+        ReEXExtensionRegistry.shared.register(mediaResolver: YTDLPMediaResolverPlugin())
         Self.cleanupTemporaryDirectory()
         DataFolderService.shared.ensureDirectoriesAndReadme()
         do {

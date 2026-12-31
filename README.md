@@ -27,7 +27,7 @@ Re:EX combines five tightly integrated workspaces under a unified App Hub (`org.
   - `ReWatch/` — `Downloads/`, `Data/`
   - `ReVoice/` — `SFX/`, `Data/`
 - **Battery & Thermal Conscious**: Suspends UI progress observers when views are hidden, prefers hardware-offloaded `AVPlayer` when EQ is off, and cleanly manages video surfaces in background.
-- **No Built-In Site Scrapers**: This public repository contains no proprietary or third-party site-specific extractors, credentials, or private API definitions.
+- **Generic Media Extraction**: Built-in generic `yt-dlp` (`ytdlp-apple`) backend (`Sources/Services/YTDLPBackend.swift`) plus direct HTTP/HLS downloading and in-process FFmpegKit muxing/transcoding, without proprietary site-specific scrapers, private APIs, or hardcoded credentials.
 
 ---
 
@@ -37,6 +37,7 @@ Re:EX combines five tightly integrated workspaces under a unified App Hub (`org.
 - macOS with Xcode 16+ (iOS 17.0 deployment target)
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`)
 - FFmpegKit 6.0 iOS XCFrameworks placed in `Vendor/ffmpegkit/` (downloaded automatically by the GitHub Actions workflow)
+- Swift Package Manager resolves `ytdlp-apple` (`Catlyn-Lab/ytdlp-apple`) automatically; the `postBuildScripts` phase embeds the Python runtime into `ReEX.app`.
 
 ### Local Build
 ```bash
@@ -57,7 +58,7 @@ open ReEX.xcodeproj
 ```
 
 ### Automated Unsigned IPA Build (GitHub Actions)
-Pushes to `main`, version tags (`v*`), or manual `workflow_dispatch` triggers [`.github/workflows/build-ipa.yml`](.github/workflows/build-ipa.yml), which builds and uploads `ReEX.ipa` as a workflow artifact.
+Pushes to `main`, version tags (`v*`), or manual `workflow_dispatch` triggers [`.github/workflows/build-ipa.yml`](.github/workflows/build-ipa.yml), which resolves `ytdlp-apple`, embeds Python and FFmpegKit, and uploads `ReEX.ipa` as a workflow artifact.
 
 ---
 
@@ -65,7 +66,7 @@ Pushes to `main`, version tags (`v*`), or manual `workflow_dispatch` triggers [`
 
 Re:EX exposes lightweight Swift protocols in [`Sources/Extensions/ReEXExtensionPoints.swift`](Sources/Extensions/ReEXExtensionPoints.swift):
 
-- **`ReEXMediaResolverPlugin`** — Resolve custom URLs into playable/downloadable `ReEXResolvedMediaStream` objects (used by Re:EX playback, DownloadManager, and Re:watch).
+- **`ReEXMediaResolverPlugin`** — Resolve custom URLs into playable/downloadable `ReEXResolvedMediaStream` objects (custom resolvers run before the built-in generic `yt-dlp` fallback).
 - **`ReEXCatalogProviderPlugin`** — Add custom remote catalog sheets inside Re:watch, Re:ZIP, or Re:EX.
 - **`ReEXBrowserExtensionPlugin`** — Inject custom toolbar actions and tools into Re:volver.
 
@@ -81,7 +82,8 @@ import Foundation
 @objc(ReEXCustomExtensionBootstrap)
 final class ReEXCustomExtensionBootstrap: NSObject, ReEXExtensionBootstrapper {
     @MainActor
-    func registerExtensions(into registry: ReEXExtensionRegistry) {
+    static func registerAll() {
+        let registry = ReEXExtensionRegistry.shared
         // registry.register(mediaResolver: MyCustomResolver())
         // registry.register(catalogProvider: MyCatalogProvider())
         // registry.register(browserExtension: MyBrowserTool())

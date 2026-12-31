@@ -6,6 +6,11 @@ options:
   xcodeVersion: "16.0"
   generateEmptyDirectories: true
 
+packages:
+  ytdlp-apple:
+    url: https://github.com/Catlyn-Lab/ytdlp-apple.git
+    from: "0.1.1"
+
 targets:
   ReEX:
     type: application
@@ -85,6 +90,8 @@ targets:
           - "-lc++"
           - "-liconv"
     dependencies:
+      - package: ytdlp-apple
+        product: YTDLP
       - framework: Vendor/ffmpegkit/ffmpegkit.xcframework
         embed: true
       - framework: Vendor/ffmpegkit/libavcodec.xcframework
@@ -105,3 +112,56 @@ targets:
       - sdk: AVFoundation.framework
       - sdk: CoreMedia.framework
       - sdk: VideoToolbox.framework
+    postBuildScripts:
+      - name: "Install Embedded Python for ytdlp-apple"
+        basedOnDependencyAnalysis: false
+        script: |
+          set -e
+          CANDIDATES=(
+            "${BUILD_DIR%/Build/*}/SourcePackages/checkouts/ytdlp-apple/scripts/install-python.sh"
+            "${SRCROOT}/.build/SourcePackages/checkouts/ytdlp-apple/scripts/install-python.sh"
+            "${PROJECT_DIR}/.build/SourcePackages/checkouts/ytdlp-apple/scripts/install-python.sh"
+          )
+          SCRIPT_PATH=""
+          for c in "${CANDIDATES[@]}"; do
+            if [ -f "$c" ]; then
+              SCRIPT_PATH="$c"
+              break
+            fi
+          done
+          if [ -z "$SCRIPT_PATH" ]; then
+            echo "warning: install-python.sh not found in standard SourcePackages paths; searching..."
+            SCRIPT_PATH=$(find "${BUILD_DIR%/Build/*}" "${SRCROOT}" -maxdepth 6 -path "*/ytdlp-apple/scripts/install-python.sh" 2>/dev/null | head -n 1 || true)
+          fi
+          XCFRAMEWORK_CANDIDATES=(
+            "${SRCROOT}/.build/SourcePackages/artifacts/ytdlp-apple/Python/Python.xcframework"
+            "${PROJECT_DIR}/.build/SourcePackages/artifacts/ytdlp-apple/Python/Python.xcframework"
+            "${BUILD_DIR%/Build/*}/SourcePackages/artifacts/ytdlp-apple/Python/Python.xcframework"
+          )
+          for xc in "${XCFRAMEWORK_CANDIDATES[@]}"; do
+            if [ -d "$xc" ]; then
+              export YTDLP_PYTHON_XCFRAMEWORK="$xc"
+              break
+            fi
+          done
+          if [ -z "${YTDLP_PYTHON_XCFRAMEWORK:-}" ]; then
+            FOUND_XC=$(find "${SRCROOT}" "${BUILD_DIR%/Build/*}" -maxdepth 7 -type d -name "Python.xcframework" 2>/dev/null | head -n 1 || true)
+            if [ -n "$FOUND_XC" ]; then
+              export YTDLP_PYTHON_XCFRAMEWORK="$FOUND_XC"
+            fi
+          fi
+          echo "Using YTDLP_PYTHON_XCFRAMEWORK=${YTDLP_PYTHON_XCFRAMEWORK:-<unset>}"
+
+          # CPython's utils.sh uses `set -u` and invokes codesign with these variables.
+          # Unsigned CI builds (CODE_SIGNING_ALLOWED=NO) omit them, so fall back to ad-hoc ("-").
+          export EXPANDED_CODE_SIGN_IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+          export EXPANDED_CODE_SIGN_IDENTITY_NAME="${EXPANDED_CODE_SIGN_IDENTITY_NAME:-Sign to Run Locally}"
+          export OTHER_CODE_SIGN_FLAGS="${OTHER_CODE_SIGN_FLAGS:-}"
+
+          if [ -n "$SCRIPT_PATH" ] && [ -f "$SCRIPT_PATH" ]; then
+            echo "Running $SCRIPT_PATH"
+            bash "$SCRIPT_PATH"
+          else
+            echo "error: Could not locate ytdlp-apple/scripts/install-python.sh"
+            exit 1
+          fi

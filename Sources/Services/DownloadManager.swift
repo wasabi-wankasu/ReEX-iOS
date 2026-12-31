@@ -117,7 +117,8 @@ final class DownloadManager: ObservableObject {
         )
     }
 
-    /// Enqueues a direct HTTP/HTTPS media file, HLS (`.m3u8`) URL, or any URL supported by a registered `ReEXMediaResolverPlugin`.
+    /// Enqueues a direct HTTP/HTTPS media file, HLS (`.m3u8`) URL, a URL handled by a custom `ReEXMediaResolverPlugin`,
+    /// or any generic web media / playlist URL supported by the built-in `yt-dlp` backend.
     func enqueueFromURL(
         urlString: String,
         mode: DownloadMode,
@@ -127,8 +128,8 @@ final class DownloadManager: ObservableObject {
         playlistUID: String?,
         autoCreatePlaylistForList: Bool = true
     ) async {
-        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let url = URL(string: trimmed) else {
+        let extracted = YTDLPBackend.shared.extractHTTPURL(from: urlString)
+        guard !extracted.isEmpty, let url = URL(string: extracted) else {
             lastError = "有効な URL を入力してください"
             return
         }
@@ -137,24 +138,81 @@ final class DownloadManager: ObservableObject {
         lastError = nil
         defer { isFetchingMetadata = false }
 
-        let meta = await ReEXExtensionRegistry.shared.fetchMetadata(for: url)
-        let rawName = url.deletingPathExtension().lastPathComponent
-        let fallbackTitle = rawName.isEmpty || rawName == "/" ? (url.host ?? "Media") : (rawName.removingPercentEncoding ?? rawName)
+        // 1. Direct media files & HLS manifests skip yt-dlp metadata extraction
+        if YTDLPBackend.isDirectMediaOrHLSURL(url) {
+            let rawName = url.deletingPathExtension().lastPathComponent
+            let fallbackTitle = rawName.isEmpty || rawName == "/" ? (url.host ?? "Media") : (rawName.removingPercentEncoding ?? rawName)
+            enqueueEntry(
+                id: UUID().uuidString,
+                title: fallbackTitle,
+                artist: url.host ?? "Web",
+                webpageURL: extracted,
+                duration: 0,
+                thumbnailURL: nil,
+                platform: MediaSourcePlatform.detect(from: extracted),
+                mode: mode,
+                videoQuality: videoQuality,
+                audioFormat: audioFormat,
+                folderUID: folderUID,
+                playlistUID: playlistUID
+            )
+            return
+        }
 
-        enqueueEntry(
-            id: UUID().uuidString,
-            title: meta?.title ?? fallbackTitle,
-            artist: meta?.artist ?? (url.host ?? "Web"),
-            webpageURL: trimmed,
-            duration: meta?.durationSeconds ?? 0,
-            thumbnailURL: meta?.thumbnailURL,
-            platform: MediaSourcePlatform.detect(from: trimmed),
-            mode: mode,
-            videoQuality: videoQuality,
-            audioFormat: audioFormat,
-            folderUID: folderUID,
-            playlistUID: playlistUID
-        )
+        // 2. Consult custom extension metadata providers first
+        if let meta = await ReEXExtensionRegistry.shared.fetchMetadata(for: url) {
+            enqueueEntry(
+                id: UUID().uuidString,
+                title: meta.title,
+                artist: meta.artist,
+                webpageURL: extracted,
+                duration: meta.durationSeconds,
+                thumbnailURL: meta.thumbnailURL,
+                platform: MediaSourcePlatform.detect(from: extracted),
+                mode: mode,
+                videoQuality: videoQuality,
+                audioFormat: audioFormat,
+                folderUID: folderUID,
+                playlistUID: playlistUID
+            )
+            return
+        }
+
+        // 3. Built-in generic yt-dlp metadata / playlist extraction
+        do {
+            let result = try await YTDLPBackend.shared.fetchMetadata(for: extracted)
+            guard !result.entries.isEmpty else {
+                lastError = "この URL からメディアを見つけられませんでした"
+                return
+            }
+
+            var targetPlaylistUID = playlistUID
+            if targetPlaylistUID == nil && autoCreatePlaylistForList && result.entries.count > 1, let ctx = modelContext {
+                let pl = PlaylistItem(name: result.title)
+                ctx.insert(pl)
+                try? ctx.save()
+                targetPlaylistUID = pl.uid
+            }
+
+            for info in result.entries {
+                enqueueEntry(
+                    id: info.id,
+                    title: info.title,
+                    artist: info.uploader,
+                    webpageURL: info.webpageURL,
+                    duration: info.duration,
+                    thumbnailURL: info.thumbnailURL,
+                    platform: info.platform,
+                    mode: mode,
+                    videoQuality: videoQuality,
+                    audioFormat: audioFormat,
+                    folderUID: folderUID,
+                    playlistUID: targetPlaylistUID
+                )
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
     }
 
     private func hasActiveDuplicate(url: String, mode: DownloadMode) -> Bool {
@@ -225,6 +283,9 @@ final class DownloadManager: ObservableObject {
     func cancelJob(_ jobID: String) {
         pendingQueue.removeAll { $0.jobID == jobID }
         if currentJobID == jobID {
+            YTDLPBackend.shared.cancel(jobID: jobID)
+            YTDLPBackend.shared.cancel(jobID: "\(jobID)_v")
+            YTDLPBackend.shared.cancel(jobID: "\(jobID)_a")
             currentTask?.cancel()
             currentTask = nil
             currentJobID = nil
@@ -270,7 +331,11 @@ final class DownloadManager: ObservableObject {
             return
         }
 
-        let bgID = UIApplication.shared.beginBackgroundTask(withName: "ReEXDownload-\(jobID)") {}
+        let bgID = UIApplication.shared.beginBackgroundTask(withName: "ReEXDownload-\(jobID)") {
+            YTDLPBackend.shared.cancel(jobID: jobID)
+            YTDLPBackend.shared.cancel(jobID: "\(jobID)_v")
+            YTDLPBackend.shared.cancel(jobID: "\(jobID)_a")
+        }
         defer {
             if bgID != .invalid {
                 UIApplication.shared.endBackgroundTask(bgID)
@@ -282,74 +347,7 @@ final class DownloadManager: ObservableObject {
         defer { try? FileManager.default.removeItem(at: tempWorkDir) }
 
         do {
-            updateJob(jobID, progress: 0.08, status: "ストリームを確認中...")
-            let resolved = await ReEXExtensionRegistry.shared.resolveStream(
-                for: sourceURL,
-                preferVideo: job.mode == .video
-            )
-            let downloadURL = resolved?.url ?? sourceURL
-            var headers = resolved?.headers ?? [:]
-            let isHLS = resolved?.isHLS == true || downloadURL.pathExtension.lowercased() == "m3u8" || downloadURL.absoluteString.lowercased().contains(".m3u8")
-
-            if CookieStore.isEnabled, let host = downloadURL.host {
-                let matchedCookies = CookieStore.httpCookies(forHost: host)
-                if !matchedCookies.isEmpty && headers["Cookie"] == nil {
-                    headers["Cookie"] = matchedCookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
-                }
-            }
-
-            let rawInputURL: URL
-            if isHLS {
-                updateJob(jobID, progress: 0.25, status: "HLS ストリームを取得中...")
-                let hlsDest = tempWorkDir.appendingPathComponent(job.mode == .video ? "raw.mp4" : "raw.m4a")
-                try await FFmpegService.shared.downloadHLSStream(
-                    url: downloadURL,
-                    headers: headers,
-                    outputURL: hlsDest,
-                    audioOnly: job.mode == .audio
-                )
-                rawInputURL = hlsDest
-            } else {
-                updateJob(jobID, progress: 0.22, status: "ファイルをダウンロード中...")
-                var req = URLRequest(url: downloadURL, timeoutInterval: 120)
-                if headers["User-Agent"] == nil {
-                    req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
-                }
-                for (k, v) in headers {
-                    req.setValue(v, forHTTPHeaderField: k)
-                }
-                let (tempLocalURL, resp) = try await URLSession.shared.download(for: req)
-                guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                    try? FileManager.default.removeItem(at: tempLocalURL)
-                    let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                    throw NSError(domain: "ReEXDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "ダウンロード失敗 (HTTP \(code))"])
-                }
-                let ext = downloadURL.pathExtension.isEmpty ? (job.mode == .video ? "mp4" : "m4a") : downloadURL.pathExtension.lowercased()
-                let staged = tempWorkDir.appendingPathComponent("raw.\(ext)")
-                if FileManager.default.fileExists(atPath: staged.path) {
-                    try? FileManager.default.removeItem(at: staged)
-                }
-                try FileManager.default.moveItem(at: tempLocalURL, to: staged)
-                rawInputURL = staged
-            }
-
-            if Task.isCancelled { return }
-
-            let itemUID = UUID().uuidString
-            let finalExt: String
-            let formatLabel: String
-            if job.mode == .video {
-                finalExt = "mp4"
-                formatLabel = "MP4"
-            } else {
-                switch job.audioFormat {
-                case .flacLossless: finalExt = "flac"; formatLabel = "FLAC"
-                case .mp3High: finalExt = "mp3"; formatLabel = "MP3"
-                case .m4aBest: finalExt = "m4a"; formatLabel = "M4A"
-                case .wavLossless: finalExt = "wav"; formatLabel = "WAV"
-                }
-            }
-
+            let itemUID = "trk-\(UUID().uuidString.lowercased())"
             let relFolderPrefix = DataFolderService.shared.resolveAndEnsureFolderRelativePath(
                 folderUID: job.targetFolderUID,
                 context: modelContext
@@ -359,35 +357,207 @@ final class DownloadManager: ObservableObject {
                 : StoragePaths.mediaDirectory.appendingPathComponent(relFolderPrefix, isDirectory: true)
             try? FileManager.default.createDirectory(at: mediaDir, withIntermediateDirectories: true)
 
-            let baseFileName = "\(itemUID).\(finalExt)"
-            let finalURL = mediaDir.appendingPathComponent(baseFileName)
-            let storedLocalFileName = relFolderPrefix.isEmpty ? baseFileName : "\(relFolderPrefix)/\(baseFileName)"
+            let customResolver = ReEXExtensionRegistry.shared.mediaResolvers.first {
+                $0.id != "org.reex.builtin.ytdlp" && $0.canHandle(url: sourceURL)
+            }
 
-            if job.mode == .video {
-                if rawInputURL.pathExtension.lowercased() == "mp4" {
-                    try? FileManager.default.removeItem(at: finalURL)
-                    try FileManager.default.moveItem(at: rawInputURL, to: finalURL)
+            let finalURL: URL
+            var formatLabel: String
+            var resolvedTitle = entry.title
+
+            if YTDLPBackend.isDirectMediaOrHLSURL(sourceURL) || customResolver != nil {
+                // Direct HTTP / HLS or custom out-of-tree plugin download
+                let resolved: ReEXResolvedMediaStream?
+                if let customResolver {
+                    updateJob(jobID, progress: 0.08, status: "ストリームを確認中...")
+                    resolved = try? await customResolver.resolveStream(for: sourceURL, preferVideo: job.mode == .video)
                 } else {
-                    updateJob(jobID, progress: 0.72, status: "FFmpeg で MP4 へ変換中...")
-                    try await FFmpegService.shared.remuxToMP4(inputURL: rawInputURL, outputURL: finalURL)
+                    resolved = nil
                 }
-            } else {
-                if rawInputURL.pathExtension.lowercased() == finalExt {
-                    try? FileManager.default.removeItem(at: finalURL)
-                    try FileManager.default.moveItem(at: rawInputURL, to: finalURL)
+                if let suggested = resolved?.suggestedTitle, !suggested.isEmpty {
+                    resolvedTitle = suggested
+                }
+
+                let downloadURL = resolved?.url ?? sourceURL
+                var headers = resolved?.headers ?? [:]
+                let isHLS = resolved?.isHLS == true
+                    || downloadURL.pathExtension.lowercased() == "m3u8"
+                    || downloadURL.absoluteString.lowercased().contains(".m3u8")
+
+                if CookieStore.isEnabled, let host = downloadURL.host {
+                    let matchedCookies = CookieStore.httpCookies(forHost: host)
+                    if !matchedCookies.isEmpty && headers["Cookie"] == nil {
+                        headers["Cookie"] = matchedCookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+                    }
+                }
+
+                let rawInputURL: URL
+                if isHLS {
+                    updateJob(jobID, progress: 0.25, status: "HLS ストリームを取得中...")
+                    let hlsDest = tempWorkDir.appendingPathComponent(job.mode == .video ? "raw.mp4" : "raw.m4a")
+                    try await FFmpegService.shared.downloadHLSStream(
+                        url: downloadURL,
+                        headers: headers,
+                        outputURL: hlsDest,
+                        audioOnly: job.mode == .audio
+                    )
+                    rawInputURL = hlsDest
                 } else {
-                    updateJob(jobID, progress: 0.72, status: "FFmpeg で \(formatLabel) へ変換中...")
-                    _ = try await FFmpegService.shared.convertAudio(
+                    updateJob(jobID, progress: 0.22, status: "ファイルをダウンロード中...")
+                    var req = URLRequest(url: downloadURL, timeoutInterval: 120)
+                    if headers["User-Agent"] == nil {
+                        req.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+                    }
+                    for (k, v) in headers {
+                        req.setValue(v, forHTTPHeaderField: k)
+                    }
+                    let (tempLocalURL, resp) = try await URLSession.shared.download(for: req)
+                    guard let http = resp as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+                        try? FileManager.default.removeItem(at: tempLocalURL)
+                        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                        throw NSError(domain: "ReEXDownload", code: code, userInfo: [NSLocalizedDescriptionKey: "ダウンロード失敗 (HTTP \(code))"])
+                    }
+                    let ext = downloadURL.pathExtension.isEmpty ? (job.mode == .video ? "mp4" : "m4a") : downloadURL.pathExtension.lowercased()
+                    let staged = tempWorkDir.appendingPathComponent("raw.\(ext)")
+                    try? FileManager.default.removeItem(at: staged)
+                    try FileManager.default.moveItem(at: tempLocalURL, to: staged)
+                    rawInputURL = staged
+                }
+
+                if Task.isCancelled { return }
+
+                if job.mode == .video {
+                    let videoFileName = DataFolderService.makeSafeMediaFileName(title: resolvedTitle, uid: itemUID, ext: "mp4")
+                    let outputURL = mediaDir.appendingPathComponent(videoFileName)
+                    if rawInputURL.pathExtension.lowercased() == "mp4" {
+                        try? FileManager.default.removeItem(at: outputURL)
+                        try FileManager.default.moveItem(at: rawInputURL, to: outputURL)
+                    } else {
+                        updateJob(jobID, progress: 0.78, status: "FFmpeg で MP4 へ変換中...")
+                        try await FFmpegService.shared.remuxToMP4(inputURL: rawInputURL, outputURL: outputURL)
+                    }
+                    let wasTranscoded = try await FFmpegService.shared.ensureAVPlayerCompatibleMP4(url: outputURL) { msg in
+                        Task { @MainActor in self.updateJob(jobID, progress: 0.90, status: msg) }
+                    }
+                    finalURL = outputURL
+                    formatLabel = wasTranscoded ? "MP4 (H.264)" : "MP4"
+                } else {
+                    updateJob(jobID, progress: 0.78, status: "FFmpeg で \(job.audioFormat.rawValue) に変換中...")
+                    let safeStem = String(DataFolderService.makeSafeMediaFileName(title: resolvedTitle, uid: itemUID, ext: "").dropLast())
+                    let converted = try await FFmpegService.shared.convertAudio(
                         inputURL: rawInputURL,
-                        outputBaseURL: finalURL.deletingPathExtension(),
+                        outputBaseURL: mediaDir.appendingPathComponent(safeStem),
                         format: job.audioFormat,
-                        title: resolved?.suggestedTitle ?? entry.title,
+                        title: resolvedTitle,
                         artist: entry.artist
                     )
+                    finalURL = converted.url
+                    formatLabel = converted.formatLabel
+                }
+            } else {
+                // Built-in generic yt-dlp extraction + in-process FFmpegKit processing
+                if job.mode == .audio {
+                    updateJob(jobID, progress: 0.06, status: "オーディオストリームを取得中...")
+                    let rawTemplate = tempWorkDir.appendingPathComponent("audio.%(ext)s").path
+                    let args = [
+                        "--newline",
+                        "--no-playlist",
+                        "-f", "bestaudio[ext=m4a]/bestaudio/best",
+                        "-o", rawTemplate,
+                        entry.webpageURL
+                    ]
+                    try await YTDLPBackend.shared.download(arguments: args, jobID: jobID) { prog, line in
+                        Task { @MainActor in
+                            if prog >= 0 {
+                                self.updateJob(jobID, progress: 0.06 + prog * 0.70, status: "ダウンロード中 \(Int(prog * 100))%")
+                            } else if line.contains("[") {
+                                self.updateJob(jobID, progress: nil, status: line)
+                            }
+                        }
+                    }
+
+                    if Task.isCancelled { return }
+                    guard let downloaded = Self.firstFile(in: tempWorkDir, prefix: "audio.") else {
+                        throw YTDLPBackendError.commandFailed("ダウンロードファイルが見つかりません")
+                    }
+
+                    updateJob(jobID, progress: 0.80, status: "FFmpeg で \(job.audioFormat.rawValue) に変換中...")
+                    let safeStem = String(DataFolderService.makeSafeMediaFileName(title: resolvedTitle, uid: itemUID, ext: "").dropLast())
+                    let converted = try await FFmpegService.shared.convertAudio(
+                        inputURL: downloaded,
+                        outputBaseURL: mediaDir.appendingPathComponent(safeStem),
+                        format: job.audioFormat,
+                        title: resolvedTitle,
+                        artist: entry.artist
+                    )
+                    finalURL = converted.url
+                    formatLabel = converted.formatLabel
+                } else {
+                    let videoFileName = DataFolderService.makeSafeMediaFileName(title: resolvedTitle, uid: itemUID, ext: "mp4")
+                    let outputURL = mediaDir.appendingPathComponent(videoFileName)
+
+                    // Prefer single muxed stream when available; fall back automatically to split video+audio merged via FFmpegKit
+                    updateJob(jobID, progress: 0.08, status: "動画ストリームを取得中...")
+                    let muxedFilter: String
+                    if let h = job.videoQuality.maxHeight {
+                        muxedFilter = "best[height<=\(h)][vcodec^=avc1][acodec!=none][ext=mp4]/best[height<=\(h)][acodec!=none][ext=mp4]/best[height<=\(h)][acodec!=none]"
+                    } else {
+                        muxedFilter = "best[vcodec^=avc1][acodec!=none][ext=mp4]/best[acodec!=none][ext=mp4]/best[acodec!=none]"
+                    }
+                    let muxedTemplate = tempWorkDir.appendingPathComponent("muxed.%(ext)s").path
+
+                    var didFinishMuxed = false
+                    do {
+                        try await YTDLPBackend.shared.download(
+                            arguments: ["--newline", "--no-playlist", "-f", muxedFilter, "-o", muxedTemplate, entry.webpageURL],
+                            jobID: jobID,
+                            allowFormatStripFallback: false
+                        ) { prog, _ in
+                            Task { @MainActor in
+                                if prog >= 0 {
+                                    self.updateJob(jobID, progress: 0.08 + prog * 0.72, status: "動画DL中 \(Int(prog * 100))%")
+                                }
+                            }
+                        }
+                        if let muxedFile = Self.firstFile(in: tempWorkDir, prefix: "muxed.") {
+                            if muxedFile.pathExtension.lowercased() == "mp4" {
+                                try? FileManager.default.removeItem(at: outputURL)
+                                try FileManager.default.moveItem(at: muxedFile, to: outputURL)
+                            } else {
+                                updateJob(jobID, progress: 0.84, status: "FFmpeg で MP4 に最適化中...")
+                                try await FFmpegService.shared.remuxToMP4(inputURL: muxedFile, outputURL: outputURL)
+                            }
+                            didFinishMuxed = true
+                        }
+                    } catch {
+                        if Task.isCancelled { return }
+                    }
+
+                    if !didFinishMuxed {
+                        try await downloadSplitVideoAndAudio(
+                            jobID: jobID,
+                            urlString: entry.webpageURL,
+                            quality: job.videoQuality,
+                            tempWorkDir: tempWorkDir,
+                            outputURL: outputURL
+                        )
+                    }
+
+                    if Task.isCancelled { return }
+                    let wasTranscoded = try await FFmpegService.shared.ensureAVPlayerCompatibleMP4(url: outputURL) { msg in
+                        Task { @MainActor in self.updateJob(jobID, progress: 0.90, status: msg) }
+                    }
+                    finalURL = outputURL
+                    formatLabel = wasTranscoded
+                        ? "\(job.videoQuality.rawValue) (H.264)"
+                        : job.videoQuality.rawValue
                 }
             }
 
             if Task.isCancelled { return }
+            let storedLocalFileName = relFolderPrefix.isEmpty
+                ? finalURL.lastPathComponent
+                : "\(relFolderPrefix)/\(finalURL.lastPathComponent)"
 
             // Optional artwork from thumbnailURL or video frame
             var artworkFiles: [String] = []
@@ -430,7 +600,7 @@ final class DownloadManager: ObservableObject {
                 let sizeBytes = (try? FileManager.default.attributesOfItem(atPath: finalURL.path)[.size] as? Int64) ?? 0
                 let media = MediaItem(
                     uid: itemUID,
-                    title: resolved?.suggestedTitle ?? entry.title,
+                    title: resolvedTitle,
                     artist: entry.artist,
                     creatorUID: creatorUID,
                     sourceURL: entry.webpageURL,
@@ -466,6 +636,71 @@ final class DownloadManager: ObservableObject {
             if Task.isCancelled { return }
             markJobFailed(jobID: jobID, error: error.localizedDescription)
         }
+    }
+
+    /// Downloads separate high-resolution video and audio tracks via yt-dlp and merges them in-process using FFmpegKit
+    /// (avoids external ffmpeg binary dependency unavailable on iOS).
+    private func downloadSplitVideoAndAudio(
+        jobID: String,
+        urlString: String,
+        quality: VideoQualityOption,
+        tempWorkDir: URL,
+        outputURL: URL
+    ) async throws {
+        let videoFilter: String
+        if let h = quality.maxHeight {
+            videoFilter = "bestvideo[height<=\(h)][vcodec^=avc1][ext=mp4]/bestvideo[height<=\(h)][ext=mp4]/bestvideo[height<=\(h)]/bestvideo"
+        } else {
+            videoFilter = "bestvideo[vcodec^=avc1][ext=mp4]/bestvideo[ext=mp4]/bestvideo"
+        }
+        let videoTemplate = tempWorkDir.appendingPathComponent("video.%(ext)s").path
+        let audioTemplate = tempWorkDir.appendingPathComponent("audio.%(ext)s").path
+
+        updateJob(jobID, progress: 0.10, status: "映像トラックを取得中...")
+        try await YTDLPBackend.shared.download(
+            arguments: ["--newline", "--no-playlist", "-f", videoFilter, "-o", videoTemplate, urlString],
+            jobID: "\(jobID)_v"
+        ) { prog, _ in
+            Task { @MainActor in
+                if prog >= 0 {
+                    self.updateJob(jobID, progress: 0.10 + prog * 0.45, status: "映像DL中 \(Int(prog * 100))%")
+                }
+            }
+        }
+        if Task.isCancelled { return }
+
+        updateJob(jobID, progress: 0.56, status: "音声トラックを取得中...")
+        try await YTDLPBackend.shared.download(
+            arguments: ["--newline", "--no-playlist", "-f", "bestaudio[ext=m4a]/bestaudio", "-o", audioTemplate, urlString],
+            jobID: "\(jobID)_a"
+        ) { prog, _ in
+            Task { @MainActor in
+                if prog >= 0 {
+                    self.updateJob(jobID, progress: 0.56 + prog * 0.24, status: "音声DL中 \(Int(prog * 100))%")
+                }
+            }
+        }
+        if Task.isCancelled { return }
+
+        guard let videoFile = Self.firstFile(in: tempWorkDir, prefix: "video.") else {
+            throw YTDLPBackendError.commandFailed("映像ファイルの取得に失敗しました")
+        }
+        if let audioFile = Self.firstFile(in: tempWorkDir, prefix: "audio.") {
+            updateJob(jobID, progress: 0.84, status: "FFmpeg で映像と音声を結合中...")
+            try await FFmpegService.shared.mergeVideoAndAudio(
+                videoURL: videoFile,
+                audioURL: audioFile,
+                outputURL: outputURL
+            )
+        } else {
+            updateJob(jobID, progress: 0.84, status: "FFmpeg で MP4 に最適化中...")
+            try await FFmpegService.shared.remuxToMP4(inputURL: videoFile, outputURL: outputURL)
+        }
+    }
+
+    private static func firstFile(in directory: URL, prefix: String) -> URL? {
+        let items = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        return items.first { $0.lastPathComponent.hasPrefix(prefix) }
     }
 
     private func updateJob(_ jobID: String, progress: Double?, status: String, completed: Bool = false) {
