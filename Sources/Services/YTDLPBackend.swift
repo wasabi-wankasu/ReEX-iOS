@@ -370,13 +370,14 @@ final class YTDLPBackend {
 
                 let host = sel.url.host ?? ""
                 let cookies = host.isEmpty ? [] : CookieStore.httpCookies(forHost: host)
+                let isHLS = sel.url.pathExtension.lowercased() == "m3u8" || sel.url.absoluteString.lowercased().contains(".m3u8")
                 return (
                     ReEXResolvedMediaStream(
                         url: sel.url,
                         headers: sel.headers,
                         cookies: cookies,
-                        hasVideo: sel.hasVideo,
-                        suggestedTitle: title
+                        suggestedTitle: title,
+                        isHLS: isHLS
                     ),
                     ""
                 )
@@ -589,7 +590,7 @@ final class YTDLPBackend {
 
 /// Generic built-in media resolver powered by yt-dlp (`ytdlp-apple`), registered automatically
 /// into `ReEXExtensionRegistry.shared` for Re:EX, Re:watch, and Re:watch Downloader.
-struct YTDLPMediaResolverPlugin: ReEXMediaResolverPlugin {
+final class YTDLPMediaResolverPlugin: ReEXMediaResolverPlugin {
     let id = "org.reex.builtin.ytdlp"
     let displayName = "yt-dlp (Generic Extractor)"
 
