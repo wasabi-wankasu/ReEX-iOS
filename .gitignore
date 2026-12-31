@@ -1,0 +1,29 @@
+# Xcode & SwiftPM
+*.xcodeproj/
+*.xcworkspace/
+!*.xcworkspace/contents.xcworkspacedata
+xcuserdata/
+*.xccheckout
+*.moved-aside
+DerivedData/
+.build/
+.swiftpm/
+
+# Build outputs & sideload artifacts
+Payload/
+*.ipa
+*.dSYM
+*.dSYM.zip
+
+# Downloaded third-party binaries
+Vendor/
+
+# Private / out-of-tree local extensions (never committed to public repo)
+Sources/Extensions/Custom/
+
+# macOS & Editor clutter
+.DS_Store
+*.swp
+*~
+.vscode/
+.idea/

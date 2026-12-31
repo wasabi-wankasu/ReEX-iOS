@@ -1,0 +1,107 @@
+name: ReEX
+options:
+  bundleIdPrefix: org.reex
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+
+targets:
+  ReEX:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Sources
+    info:
+      path: Sources/App/Info.plist
+      properties:
+        CFBundleDisplayName: "Re:EX"
+        CFBundleName: "ReEX"
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        UILaunchScreen:
+          UIColorName: ""
+          UIImageName: ""
+        UIBackgroundModes:
+          - audio
+        UIApplicationSupportsIndirectInputEvents: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        NSFaceIDUsageDescription: "ロックされたフォルダの解除やパスキー認証にFace IDを使用します"
+        NSMicrophoneUsageDescription: "Re:voice で通話相手へマイク音声・BGM・効果音を送信するために使用します"
+        NSCameraUsageDescription: "Re:voice の WebRTC ビデオ通話でカメラを使用します"
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Audio and Video Media
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.audio
+              - public.movie
+              - public.mpeg-4
+              - public.mp3
+              - org.matroska.mkv
+              - public.m3u-playlist
+              - com.apple.m3u-playlist
+              - public.mpeg-2-transport-stream
+          - CFBundleTypeName: ZIP Archive
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.zip-archive
+              - com.pkware.zip-archive
+          - CFBundleTypeName: ReEX Backup JSON
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - public.json
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: org.reex.ios
+            CFBundleURLSchemes:
+              - reex
+              - rezip
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.reex.ios
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-lz"
+          - "-lbz2"
+          - "-lc++"
+          - "-liconv"
+    dependencies:
+      - framework: Vendor/ffmpegkit/ffmpegkit.xcframework
+        embed: true
+      - framework: Vendor/ffmpegkit/libavcodec.xcframework
+        embed: true
+      - framework: Vendor/ffmpegkit/libavdevice.xcframework
+        embed: true
+      - framework: Vendor/ffmpegkit/libavfilter.xcframework
+        embed: true
+      - framework: Vendor/ffmpegkit/libavformat.xcframework
+        embed: true
+      - framework: Vendor/ffmpegkit/libavutil.xcframework
+        embed: true
+      - framework: Vendor/ffmpegkit/libswresample.xcframework
+        embed: true
+      - framework: Vendor/ffmpegkit/libswscale.xcframework
+        embed: true
+      - sdk: AudioToolbox.framework
+      - sdk: AVFoundation.framework
+      - sdk: CoreMedia.framework
+      - sdk: VideoToolbox.framework
