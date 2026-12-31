@@ -31,7 +31,7 @@ struct LocalSearchView: View {
         return activeMedia.filter {
             $0.title.localizedCaseInsensitiveContains(trimmedQuery) ||
             $0.artist.localizedCaseInsensitiveContains(trimmedQuery) ||
-            $0.album.localizedCaseInsensitiveContains(trimmedQuery)
+            $0.uid.localizedCaseInsensitiveContains(trimmedQuery)
         }
     }
 
@@ -81,13 +81,7 @@ struct LocalSearchView: View {
                                         selectedCreator = creator
                                     } label: {
                                         VStack(spacing: 6) {
-                                            ArtworkThumbnailView(
-                                                imagePath: creator.avatarFileURL?.path,
-                                                remoteURL: nil,
-                                                fallbackIcon: "person.fill",
-                                                size: 62,
-                                                cornerRadius: 31
-                                            )
+                                            CreatorAvatarView(creator: creator, size: 62)
                                             Text(creator.name)
                                                 .font(.caption.weight(.semibold))
                                                 .foregroundStyle(.white)
@@ -111,7 +105,7 @@ struct LocalSearchView: View {
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
                                 Spacer()
-                                Text("\(pl.trackIDs.count)曲")
+                                Text("\(pl.trackUIDs.count)曲")
                                     .font(.caption)
                                     .foregroundStyle(ReEXTheme.textSecondary)
                             }
@@ -171,12 +165,11 @@ struct LocalSearchView: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     ArtworkThumbnailView(
-                                        imagePath: track.artworkFileURL?.path,
-                                        remoteURL: nil,
-                                        fallbackIcon: track.isVideo ? "play.rectangle.fill" : "music.note",
-                                        size: 48,
-                                        cornerRadius: 8
+                                        url: track.activeArtworkURL,
+                                        cornerRadius: 8,
+                                        fallbackIcon: track.isVideo ? "play.rectangle.fill" : "music.note"
                                     )
+                                    .frame(width: 48, height: 48)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(track.title)
                                             .font(.subheadline.weight(.semibold))
@@ -211,7 +204,7 @@ struct LocalSearchView: View {
             }
             .background(ReEXTheme.background.ignoresSafeArea())
             .navigationTitle("検索")
-            .searchable(text: $query, prompt: "曲名・作者・アルバム・フォルダを検索")
+            .searchable(text: $query, prompt: "曲名・作者・フォルダを検索")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {

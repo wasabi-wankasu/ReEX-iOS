@@ -373,10 +373,12 @@ final class DownloadManager: ObservableObject {
                     try FileManager.default.moveItem(at: rawInputURL, to: finalURL)
                 } else {
                     updateJob(jobID, progress: 0.72, status: "FFmpeg で \(formatLabel) へ変換中...")
-                    try await FFmpegService.shared.convertAudio(
+                    _ = try await FFmpegService.shared.convertAudio(
                         inputURL: rawInputURL,
-                        outputURL: finalURL,
-                        format: job.audioFormat
+                        outputBaseURL: finalURL.deletingPathExtension(),
+                        format: job.audioFormat,
+                        title: resolved?.suggestedTitle ?? entry.title,
+                        artist: entry.artist
                     )
                 }
             }
@@ -407,7 +409,7 @@ final class DownloadManager: ObservableObject {
                 }
             }
 
-            let shouldMeasureLoudness = AppPreferences.shared.loudnessNormalizationEnabled
+            let shouldMeasureLoudness = AppPreferences.shared.autoLoudnessNormalizationEnabled
                 && (!AppPreferences.shared.powerSaverModeEnabled || exactDuration <= 900)
             let measuredLoudness: Double? = shouldMeasureLoudness
                 ? await FFmpegService.shared.measureLoudnessGainDB(fileURL: finalURL)

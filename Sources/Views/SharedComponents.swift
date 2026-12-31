@@ -420,6 +420,48 @@ struct ReEXToastOverlay: View {
     }
 }
 
+// MARK: - Creator Avatar View
+
+struct CreatorAvatarView: View {
+    let creator: CreatorProfile
+    var size: CGFloat = 48
+
+    var body: some View {
+        Group {
+            if let localURL = creator.localAvatarURL {
+                ArtworkThumbnailView(
+                    url: localURL,
+                    cornerRadius: size / 2,
+                    fallbackIcon: "person.fill",
+                    maxPixelSize: max(size * 2.5, 120)
+                )
+            } else if let remoteStr = creator.avatarURL, let remoteURL = URL(string: remoteStr) {
+                AsyncImage(url: remoteURL) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFill()
+                    default:
+                        fallbackCircle
+                    }
+                }
+            } else {
+                fallbackCircle
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+    }
+
+    private var fallbackCircle: some View {
+        ZStack {
+            ReEXTheme.surfaceElevated
+            Image(systemName: "person.fill")
+                .font(.system(size: max(14, size * 0.42), weight: .semibold))
+                .foregroundStyle(ReEXTheme.accent)
+        }
+    }
+}
+
 // MARK: - Link Local Track to Creator Sheet
 
 struct CreatorLinkSheet: View {

@@ -856,7 +856,7 @@ final class PlayerManager: NSObject, ObservableObject {
         try? AVAudioSession.sharedInstance().setActive(true)
 
         // Load thumbnail locally for ArtworkThumbnailView + dynamic gradient
-        if let thumbStr = item.thumbnailURL, let remoteURL = URL(string: thumbStr) {
+        if let remoteURL = item.thumbnailURL {
             Task {
                 if let (data, _) = try? await URLSession.shared.data(from: remoteURL), !data.isEmpty {
                     let tempArt = StoragePaths.tempDirectory.appendingPathComponent("stream_art_\(item.id).jpg")

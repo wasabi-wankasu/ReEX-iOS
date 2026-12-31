@@ -28,13 +28,7 @@ struct CreatorDetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     // Header banner + avatar
                     HStack(spacing: 14) {
-                        ArtworkThumbnailView(
-                            imagePath: creator.avatarFileURL?.path,
-                            remoteURL: nil,
-                            fallbackIcon: "person.fill",
-                            size: 72,
-                            cornerRadius: 36
-                        )
+                        CreatorAvatarView(creator: creator, size: 72)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(creator.name)
                                 .font(.title3.weight(.bold))
@@ -93,18 +87,17 @@ struct CreatorDetailView: View {
                             } label: {
                                 HStack(spacing: 12) {
                                     ArtworkThumbnailView(
-                                        imagePath: track.artworkFileURL?.path,
-                                        remoteURL: nil,
-                                        fallbackIcon: track.isVideo ? "play.rectangle.fill" : "music.note",
-                                        size: 46,
-                                        cornerRadius: 8
+                                        url: track.activeArtworkURL,
+                                        cornerRadius: 8,
+                                        fallbackIcon: track.isVideo ? "play.rectangle.fill" : "music.note"
                                     )
+                                    .frame(width: 46, height: 46)
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(track.title)
                                             .font(.subheadline.weight(.semibold))
                                             .foregroundStyle(player.currentTrack?.id == track.id ? ReEXTheme.accent : .white)
                                             .lineLimit(1)
-                                        Text(track.album.isEmpty ? track.artist : track.album)
+                                        Text(track.artist)
                                             .font(.caption)
                                             .foregroundStyle(ReEXTheme.textSecondary)
                                             .lineLimit(1)
