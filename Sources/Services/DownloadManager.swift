@@ -239,6 +239,10 @@ final class DownloadManager: ObservableObject {
         jobs.removeAll { removable.contains($0.id) }
     }
 
+    func clearFinishedJobs() {
+        clearCompleted()
+    }
+
     // MARK: - Queue Worker
 
     private func processQueueIfNeeded() {
