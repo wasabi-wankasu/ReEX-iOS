@@ -2,6 +2,19 @@
 
 All notable changes to **Re:EX (`ReEX-iOS`)** will be documented in this file.
 
+## [1.0.2] - 2027-01-01
+
+### Added & Improved
+- **Smoother High-Speed Download Pipeline** (`YTDLPBackend.swift`, `DownloadManager.swift`, `DownloadView.swift`):
+  - Instant non-blocking optimistic queue insertion (`0ms` UI wait, auto-clearing input bar, one-tap clipboard quick-start).
+  - Single-pass `resolveDownloadPlan` + 2-worker concurrent pipeline releasing Python's GIL immediately so native Swift `URLSession` (`NativeStreamingDownloader`) transfers video & audio in parallel with real-time `MB/s` speed and byte progress.
+  - Parallel thumbnail prefetching and deferred background EBU R128 loudness analysis after job completion (eliminating end-of-download stalls).
+- **Re:Tube Revived with Native-App Feel** (`ReTubeEngine.swift`, `ReTubeModule.swift`):
+  - Native 5-tab bottom bar (Home / Shorts / Subscriptions / Library / 1-tap Re:EX Save) with active-tab tap-to-scroll-top and web pivot bar hidden.
+  - Auto-hiding native top header with inline search bar, playback speed cycle pill, PiP button, and native `UIRefreshControl` pull-to-refresh (auto-disabled on Shorts).
+  - Native video gestures: double-tap left/right accumulating ±10s seek with HUD & haptics, long-press 2.0x speed boost pill, and 2-finger pinch-to-zoom fill/fit toggle.
+  - Zero-white-flash dark theme pre-seeding, Passkey WebAuthn login support, smooth pause-loop-free Shorts playback, SponsorBlock, RYD stats, and instant Re:EX download handoff.
+
 ## [1.0.1] - 2027-01-01
 
 ### Added & Improved

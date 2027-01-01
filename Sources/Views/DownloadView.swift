@@ -275,11 +275,15 @@ struct DownloadView: View {
     }
 
     private var startDownloadButton: some View {
-        let isDisabled = urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || downloader.isFetchingMetadata
+        let trimmed = urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isDisabled = trimmed.isEmpty
         return Button {
+            let target = urlInput
+            urlInput = ""
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
             Task {
                 await downloader.enqueueFromURL(
-                    urlString: urlInput,
+                    urlString: target,
                     mode: mode,
                     videoQuality: videoQuality,
                     audioFormat: audioFormat,
@@ -289,13 +293,8 @@ struct DownloadView: View {
             }
         } label: {
             HStack(spacing: 6) {
-                if downloader.isFetchingMetadata {
-                    ProgressView().scaleEffect(0.8).tint(.white)
-                    Text("解析中...")
-                } else {
-                    Image(systemName: "arrow.down.circle.fill")
-                    Text("ダウンロード開始")
-                }
+                Image(systemName: "arrow.down.circle.fill")
+                Text("ダウンロード開始")
             }
             .font(.subheadline.weight(.bold))
             .frame(maxWidth: .infinity)
@@ -310,22 +309,55 @@ struct DownloadView: View {
     }
 
     private var quickBrowserButton: some View {
-        Button {
-            showCookieBrowser = true
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "safari.fill")
-                Text("WebブラウザでURLを開く / Cookie取得")
-                    .lineLimit(1)
+        HStack(spacing: 8) {
+            Button {
+                if let clip = UIPasteboard.general.string, !clip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Task {
+                        await downloader.enqueueFromURL(
+                            urlString: clip,
+                            mode: mode,
+                            videoQuality: videoQuality,
+                            audioFormat: audioFormat,
+                            folderUID: selectedFolderUID,
+                            playlistUID: selectedPlaylistUID
+                        )
+                    }
+                } else {
+                    ReEXToastManager.shared.show("クリップボードにURLがありません", icon: "doc.on.clipboard")
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "bolt.fill")
+                    Text("コピー中のURLを即DL")
+                        .lineLimit(1)
+                }
+                .font(.caption.weight(.bold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .background(ReEXTheme.surface)
+                .foregroundStyle(.white)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            .font(.caption.weight(.bold))
-            .frame(maxWidth: .infinity)
-            .frame(height: 36)
-            .background(ReEXTheme.surface)
-            .foregroundStyle(ReEXTheme.accent)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .buttonStyle(.plain)
+
+            Button {
+                showCookieBrowser = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "safari.fill")
+                    Text("ブラウザ / Cookie")
+                        .lineLimit(1)
+                }
+                .font(.caption.weight(.bold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .background(ReEXTheme.surface)
+                .foregroundStyle(ReEXTheme.accent)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -375,10 +407,20 @@ struct DownloadView: View {
             }
             ProgressView(value: job.progress)
                 .tint(tintColor)
-            Text(job.errorMessage ?? job.statusText)
-                .font(.caption2)
-                .foregroundStyle(job.errorMessage != nil ? ReEXTheme.danger : ReEXTheme.textSecondary)
-                .lineLimit(1)
+                .animation(.linear(duration: 0.14), value: job.progress)
+            HStack(spacing: 6) {
+                Text(job.errorMessage ?? job.statusText)
+                    .font(.caption2)
+                    .foregroundStyle(job.errorMessage != nil ? ReEXTheme.danger : ReEXTheme.textSecondary)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if !job.speedText.isEmpty && !job.isCompleted && job.errorMessage == nil {
+                    Text(job.speedText)
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(ReEXTheme.accent)
+                        .lineLimit(1)
+                }
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)

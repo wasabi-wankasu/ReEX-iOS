@@ -248,6 +248,242 @@ final class YTDLPBackend {
         }
     }
 
+    // MARK: - Single-Pass Download Plan (Metadata + Direct Stream URLs in 1 Python Call)
+
+    struct StreamCandidate: Sendable {
+        let url: URL
+        let ext: String
+        let headers: [String: String]
+        let isHLS: Bool
+        let hasVideo: Bool
+        let hasAudio: Bool
+        let height: Int
+        let bitrate: Double
+        let filesize: Int64
+    }
+
+    struct DownloadPlan: Sendable {
+        let info: YTDLPMediaInfo
+        let playlistTitle: String?
+        let playlistEntries: [YTDLPMediaInfo]
+        let muxedStream: StreamCandidate?
+        let videoStream: StreamCandidate?
+        let audioStream: StreamCandidate?
+    }
+
+    /// Resolves metadata AND optimal iOS-compatible direct stream URLs in a SINGLE yt-dlp pass,
+    /// allowing native Swift URLSession to download media in parallel without holding Python's GIL.
+    func resolveDownloadPlan(for rawURL: String, maxHeight: Int?) async throws -> DownloadPlan {
+        let cleaned = extractHTTPURL(from: rawURL)
+        guard let parsed = URL(string: cleaned),
+              let scheme = parsed.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            throw YTDLPBackendError.invalidURL
+        }
+
+        return try await YTDLPSerialGate.shared.run {
+            self.prepareEnvironmentIfNeeded()
+
+            let baseArgs = [
+                "--flat-playlist",
+                "--dump-single-json",
+                "--ignore-no-formats-error",
+                "--no-warnings",
+                "--no-cache-dir",
+                "--socket-timeout", "15"
+            ]
+            let cookieArgs = CookieStore.cliArguments()
+
+            func attempt(extra: [String], useCookies: Bool) throws -> (code: Int32, stdout: String, error: String) {
+                let args = baseArgs + extra + (useCookies ? cookieArgs : []) + [cleaned]
+                let out = try YTDLP.shared.run(args)
+                return (Int32(out.code), out.stdout, out.errorMessage ?? "Exit code \(out.code)")
+            }
+
+            var res = try attempt(extra: [], useCookies: !cookieArgs.isEmpty)
+            if res.code != 0 && Self.isTLSCertError(res.error) {
+                let tlsRetry = try attempt(extra: ["--no-check-certificates"], useCookies: !cookieArgs.isEmpty)
+                if tlsRetry.code == 0 { res = tlsRetry }
+            }
+            if res.code != 0 && !cookieArgs.isEmpty {
+                let extra = Self.isTLSCertError(res.error) ? ["--no-check-certificates"] : []
+                let noCookieRetry = try attempt(extra: extra, useCookies: false)
+                if noCookieRetry.code == 0 { res = noCookieRetry }
+            }
+
+            guard res.code == 0 else {
+                throw YTDLPBackendError.commandFailed(Self.conciseError(res.error))
+            }
+            guard let root = Self.parseJSONObject(from: res.stdout) else {
+                throw YTDLPBackendError.invalidJSON
+            }
+
+            let platform = MediaSourcePlatform.detect(from: cleaned)
+
+            // Playlist case
+            if let entries = root["entries"] as? [[String: Any]], !entries.isEmpty {
+                let plTitle = Self.nonEmptyString(root["title"]) ?? "プレイリスト"
+                let items: [YTDLPMediaInfo] = entries.enumerated().compactMap { idx, entry in
+                    guard let entryURL = Self.resolveEntryURL(entry: entry, fallbackURL: cleaned) else { return nil }
+                    let vid = Self.nonEmptyString(entry["id"]) ?? "\(UUID().uuidString)_\(idx)"
+                    let title = Self.nonEmptyString(entry["title"]) ?? Self.nonEmptyString(root["title"]) ?? vid
+                    let uploader = Self.resolveCreatorName(from: entry, root: root)
+                    let duration = (entry["duration"] as? Double) ?? Double(entry["duration"] as? Int ?? 0)
+                    return YTDLPMediaInfo(
+                        id: vid,
+                        title: title,
+                        uploader: uploader,
+                        channelId: Self.nonEmptyString(entry["channel_id"]) ?? Self.nonEmptyString(root["channel_id"]),
+                        channelURL: Self.nonEmptyString(entry["channel_url"]) ?? Self.nonEmptyString(entry["uploader_url"]),
+                        webpageURL: entryURL,
+                        duration: duration,
+                        thumbnailURL: Self.extractBestThumbnailURL(from: entry),
+                        platform: MediaSourcePlatform.detect(from: entryURL)
+                    )
+                }
+                if let first = items.first {
+                    return DownloadPlan(
+                        info: first,
+                        playlistTitle: plTitle,
+                        playlistEntries: items,
+                        muxedStream: nil,
+                        videoStream: nil,
+                        audioStream: nil
+                    )
+                }
+            }
+
+            // Single video case — extract metadata + optimal direct HTTP / HLS stream candidates
+            let vid = Self.nonEmptyString(root["id"]) ?? UUID().uuidString
+            let title = Self.nonEmptyString(root["title"]) ?? Self.nonEmptyString(root["fulltitle"]) ?? parsed.lastPathComponent
+            let info = YTDLPMediaInfo(
+                id: vid,
+                title: title.isEmpty ? "Untitled" : title,
+                uploader: Self.resolveCreatorName(from: root, root: nil),
+                channelId: Self.nonEmptyString(root["channel_id"]),
+                channelURL: Self.nonEmptyString(root["channel_url"]) ?? Self.nonEmptyString(root["uploader_url"]),
+                webpageURL: Self.nonEmptyString(root["webpage_url"]) ?? cleaned,
+                duration: (root["duration"] as? Double) ?? Double(root["duration"] as? Int ?? 0),
+                thumbnailURL: Self.extractBestThumbnailURL(from: root),
+                platform: platform
+            )
+
+            let rootHeaders = (root["http_headers"] as? [String: String]) ?? [:]
+            let rawFormats = (root["formats"] as? [[String: Any]]) ?? []
+            let candidates = Self.parseStreamCandidates(from: rawFormats, root: root, rootHeaders: rootHeaders)
+            let picked = Self.selectBestDownloadStreams(from: candidates, maxHeight: maxHeight)
+
+            return DownloadPlan(
+                info: info,
+                playlistTitle: nil,
+                playlistEntries: [],
+                muxedStream: picked.muxed,
+                videoStream: picked.video,
+                audioStream: picked.audio
+            )
+        }
+    }
+
+    private static func parseStreamCandidates(
+        from formats: [[String: Any]],
+        root: [String: Any],
+        rootHeaders: [String: String]
+    ) -> [StreamCandidate] {
+        var out: [StreamCandidate] = []
+        let list: [[String: Any]] = formats.isEmpty ? [root] : formats
+        for f in list {
+            guard let urlStr = f["url"] as? String,
+                  let u = URL(string: urlStr),
+                  let scheme = u.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https" else { continue }
+            let proto = ((f["protocol"] as? String) ?? "").lowercased()
+            // Skip storyboard/segmented-dash/DRM manifests that URLSession cannot fetch as single files
+            if proto.contains("mhtml") || proto.contains("dash") || proto.contains("ism") || proto.contains("f4m") {
+                continue
+            }
+            if (f["has_drm"] as? Bool) == true { continue }
+
+            let ext = ((f["ext"] as? String) ?? u.pathExtension).lowercased()
+            if ext == "mhtml" || ext == "jpg" || ext == "webp" || ext == "png" { continue }
+
+            let vcodec = ((f["vcodec"] as? String) ?? "none").lowercased()
+            let acodec = ((f["acodec"] as? String) ?? "none").lowercased()
+            let isHLS = proto.contains("m3u8") || ext == "m3u8" || urlStr.lowercased().contains(".m3u8")
+            let hasVideo = !vcodec.isEmpty && vcodec != "none"
+            let hasAudio = !acodec.isEmpty && acodec != "none"
+            guard hasVideo || hasAudio || isHLS else { continue }
+
+            let height = (f["height"] as? Int) ?? Int((f["height"] as? Double) ?? 0)
+            let abr = (f["abr"] as? Double) ?? Double((f["abr"] as? Int) ?? 0)
+            let tbr = (f["tbr"] as? Double) ?? Double((f["tbr"] as? Int) ?? 0)
+            let vbr = (f["vbr"] as? Double) ?? Double((f["vbr"] as? Int) ?? 0)
+            let bitrate = max(tbr, max(abr, vbr))
+            let filesize = (f["filesize"] as? Int64)
+                ?? Int64((f["filesize"] as? Int) ?? 0)
+                + ((f["filesize"] == nil) ? Int64((f["filesize_approx"] as? Int) ?? 0) : 0)
+            let headers = (f["http_headers"] as? [String: String]) ?? rootHeaders
+
+            out.append(StreamCandidate(
+                url: u,
+                ext: ext.isEmpty ? (hasVideo ? "mp4" : "m4a") : ext,
+                headers: headers,
+                isHLS: isHLS,
+                hasVideo: hasVideo,
+                hasAudio: hasAudio,
+                height: height,
+                bitrate: bitrate,
+                filesize: filesize
+            ))
+        }
+        return out
+    }
+
+    private static func selectBestDownloadStreams(
+        from candidates: [StreamCandidate],
+        maxHeight: Int?
+    ) -> (muxed: StreamCandidate?, video: StreamCandidate?, audio: StreamCandidate?) {
+        let cap = maxHeight ?? 10000
+        let directHTTP = candidates.filter { !$0.isHLS }
+
+        // 1. Best audio-only direct HTTP stream (prefer m4a/mp4 so FFmpegKit can copy instantly)
+        let audioPool = directHTTP.filter { $0.hasAudio && !$0.hasVideo }
+        let bestAudio = audioPool.max { a, b in
+            let aPref = (a.ext == "m4a" || a.ext == "mp4") ? 1 : 0
+            let bPref = (b.ext == "m4a" || b.ext == "mp4") ? 1 : 0
+            if aPref != bPref { return aPref < bPref }
+            return a.bitrate < b.bitrate
+        }
+
+        // 2. Best video-only direct HTTP stream within height cap (prefer mp4/H.264 for zero-transcode remux)
+        let videoPoolAll = directHTTP.filter { $0.hasVideo && !$0.hasAudio }
+        let videoPoolCapped = videoPoolAll.filter { $0.height == 0 || $0.height <= cap }
+        let videoPool = videoPoolCapped.isEmpty ? videoPoolAll : videoPoolCapped
+        let bestVideo = videoPool.max { a, b in
+            let aMP4 = (a.ext == "mp4") ? 1 : 0
+            let bMP4 = (b.ext == "mp4") ? 1 : 0
+            if a.height != b.height { return a.height < b.height }
+            if aMP4 != bMP4 { return aMP4 < bMP4 }
+            return a.bitrate < b.bitrate
+        }
+
+        // 3. Best muxed (video + audio) direct HTTP or HLS stream within height cap
+        let muxedAll = candidates.filter { $0.hasVideo && $0.hasAudio }
+        let muxedCapped = muxedAll.filter { $0.height == 0 || $0.height <= cap }
+        let muxedPool = muxedCapped.isEmpty ? muxedAll : muxedCapped
+        let bestMuxed = muxedPool.max { a, b in
+            let aDirect = a.isHLS ? 0 : 1
+            let bDirect = b.isHLS ? 0 : 1
+            if a.height != b.height { return a.height < b.height }
+            if aDirect != bDirect { return aDirect < bDirect }
+            let aMP4 = (a.ext == "mp4") ? 1 : 0
+            let bMP4 = (b.ext == "mp4") ? 1 : 0
+            if aMP4 != bMP4 { return aMP4 < bMP4 }
+            return a.bitrate < b.bitrate
+        }
+
+        return (bestMuxed, bestVideo, bestAudio)
+    }
+
     // MARK: - Generic Media Download
 
     func download(
@@ -605,3 +841,170 @@ final class YTDLPMediaResolverPlugin: ReEXMediaResolverPlugin {
         try await YTDLPBackend.shared.resolveDirectStream(for: url.absoluteString, preferVideo: preferVideo)
     }
 }
+
+// MARK: - Native URLSession Streaming File Downloader (Real-Time Progress & Speed)
+
+final class NativeStreamingDownloader: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    private let destinationURL: URL
+    private let onProgress: @Sendable (Double, Int64, Int64, Double) -> Void
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<URL, Error>?
+    private var session: URLSession?
+    private var task: URLSessionDownloadTask?
+    private var lastSampleTime: TimeInterval = Date().timeIntervalSinceReferenceDate
+    private var lastSampleBytes: Int64 = 0
+    private var smoothedSpeedBPS: Double = 0
+    private var lastReportTime: TimeInterval = 0
+
+    private init(
+        destinationURL: URL,
+        onProgress: @escaping @Sendable (Double, Int64, Int64, Double) -> Void
+    ) {
+        self.destinationURL = destinationURL
+        self.onProgress = onProgress
+        super.init()
+    }
+
+    static func download(
+        url: URL,
+        headers: [String: String],
+        to destinationURL: URL,
+        onProgress: @escaping @Sendable (Double, Int64, Int64, Double) -> Void
+    ) async throws -> URL {
+        let loader = NativeStreamingDownloader(destinationURL: destinationURL, onProgress: onProgress)
+        return try await withTaskCancellationHandler {
+            try await loader.start(url: url, headers: headers)
+        } onCancel: {
+            loader.cancel()
+        }
+    }
+
+    private func start(url: URL, headers: [String: String]) async throws -> URL {
+        try await withCheckedThrowingContinuation { cont in
+            lock.lock()
+            self.continuation = cont
+            let config = URLSessionConfiguration.default
+            config.timeoutIntervalForRequest = 30
+            config.timeoutIntervalForResource = 1800
+            config.httpMaximumConnectionsPerHost = 6
+            let s = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+            self.session = s
+
+            var req = URLRequest(url: url)
+            if headers["User-Agent"] == nil {
+                req.setValue(
+                    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+                    forHTTPHeaderField: "User-Agent"
+                )
+            }
+            for (k, v) in headers {
+                req.setValue(v, forHTTPHeaderField: k)
+            }
+            if CookieStore.isEnabled, let host = url.host, headers["Cookie"] == nil {
+                let cookies = CookieStore.httpCookies(forHost: host)
+                if !cookies.isEmpty {
+                    req.setValue(cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+                }
+            }
+            let t = s.downloadTask(with: req)
+            self.task = t
+            lock.unlock()
+            t.resume()
+        }
+    }
+
+    private func cancel() {
+        lock.lock()
+        let t = task
+        let s = session
+        lock.unlock()
+        t?.cancel()
+        s?.invalidateAndCancel()
+    }
+
+    private func finish(with result: Result<URL, Error>) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        let s = session
+        session = nil
+        task = nil
+        lock.unlock()
+
+        s?.finishTasksAndInvalidate()
+        switch result {
+        case .success(let u): cont?.resume(returning: u)
+        case .failure(let e): cont?.resume(throwing: e)
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        downloadTask: URLSessionDownloadTask,
+        didWriteData bytesWritten: Int64,
+        totalBytesWritten: Int64,
+        totalBytesExpectedToWrite: Int64
+    ) {
+        let now = Date().timeIntervalSinceReferenceDate
+        let dt = now - lastSampleTime
+        if dt >= 0.25 {
+            let instant = Double(max(0, totalBytesWritten - lastSampleBytes)) / dt
+            smoothedSpeedBPS = smoothedSpeedBPS > 0 ? (smoothedSpeedBPS * 0.65 + instant * 0.35) : instant
+            lastSampleTime = now
+            lastSampleBytes = totalBytesWritten
+        }
+        guard now - lastReportTime >= 0.12 || totalBytesWritten == totalBytesExpectedToWrite else { return }
+        lastReportTime = now
+
+        let frac = totalBytesExpectedToWrite > 0
+            ? min(1.0, max(0.0, Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)))
+            : -1.0
+        onProgress(frac, totalBytesWritten, totalBytesExpectedToWrite, smoothedSpeedBPS)
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        if let http = downloadTask.response as? HTTPURLResponse {
+            if !(200...299).contains(http.statusCode) {
+                finish(with: .failure(NSError(
+                    domain: "ReEXNativeDL",
+                    code: http.statusCode,
+                    userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"]
+                )))
+                return
+            }
+            if let ct = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
+               ct.contains("text/html") {
+                finish(with: .failure(NSError(
+                    domain: "ReEXNativeDL",
+                    code: -2,
+                    userInfo: [NSLocalizedDescriptionKey: "HTML応答を受信"]
+                )))
+                return
+            }
+        }
+        do {
+            let fm = FileManager.default
+            try fm.createDirectory(at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: destinationURL.path) {
+                try fm.removeItem(at: destinationURL)
+            }
+            try fm.moveItem(at: location, to: destinationURL)
+            let attrs = try fm.attributesOfItem(atPath: destinationURL.path)
+            let size = (attrs[.size] as? Int64) ?? 0
+            guard size > 512 else {
+                try? fm.removeItem(at: destinationURL)
+                throw NSError(domain: "ReEXNativeDL", code: -3, userInfo: [NSLocalizedDescriptionKey: "空のメディアファイル"])
+            }
+            finish(with: .success(destinationURL))
+        } catch {
+            finish(with: .failure(error))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error {
+            finish(with: .failure(error))
+        }
+    }
+}
+

@@ -9,6 +9,7 @@ enum AppFolderGroup: String, CaseIterable, Identifiable {
     case reex = "Re:EX (音楽・動画)"
     case revolver = "Re:volver (ブラウザ)"
     case rezip = "Re:ZIP (ZIPリーダー)"
+    case retube = "Re:Tube"
     case rewatch = "Re:watch"
     case revoice = "Re:voice"
 
@@ -19,6 +20,7 @@ enum AppFolderGroup: String, CaseIterable, Identifiable {
         case .reex: return "ReEX"
         case .revolver: return "Revolver"
         case .rezip: return "ReZIP"
+        case .retube: return "ReTube"
         case .rewatch: return "ReWatch"
         case .revoice: return "ReVoice"
         }
@@ -51,6 +53,9 @@ enum SystemPathKey: String, CaseIterable, Identifiable, Codable {
     case rezipTrash
     case rezipData
 
+    // Re:Tube
+    case retubeData
+
     // Re:watch
     case rewatchDownloads
     case rewatchData
@@ -69,6 +74,8 @@ enum SystemPathKey: String, CaseIterable, Identifiable, Codable {
             return .revolver
         case .rezipLibrary, .rezipSaves, .rezipExtract, .rezipRemote, .rezipTrash, .rezipData:
             return .rezip
+        case .retubeData:
+            return .retube
         case .rewatchDownloads, .rewatchData:
             return .rewatch
         case .revoiceSFX, .revoiceData:
@@ -96,6 +103,7 @@ enum SystemPathKey: String, CaseIterable, Identifiable, Codable {
         case .rezipRemote: return "リモート作品 (Remote)"
         case .rezipTrash: return "ゴミ箱 (Trash)"
         case .rezipData: return "設定・ロック"
+        case .retubeData: return "設定・ジェスチャー・パッチ状態"
         case .rewatchDownloads: return "動画ダウンロード"
         case .rewatchData: return "視聴リスト・再生位置"
         case .revoiceSFX: return "カスタム効果音 (SFX)"
@@ -123,6 +131,7 @@ enum SystemPathKey: String, CaseIterable, Identifiable, Codable {
         case .rezipRemote: return "ReZIP/Remote"
         case .rezipTrash: return "ReZIP/Trash"
         case .rezipData: return "ReZIP/Data"
+        case .retubeData: return "ReTube/Data"
         case .rewatchDownloads: return "ReWatch/Downloads"
         case .rewatchData: return "ReWatch/Data"
         case .revoiceSFX: return "ReVoice/SFX"

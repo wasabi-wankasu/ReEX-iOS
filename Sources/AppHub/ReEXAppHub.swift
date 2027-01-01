@@ -156,6 +156,7 @@ final class AppHubManager: ObservableObject {
 
     private init() {
         loadShortcuts()
+        register(ReTubeIntegratedModule())
         register(ReWatchIntegratedModule())
         register(ReVoiceIntegratedModule())
         register(ReZIPIntegratedModule())

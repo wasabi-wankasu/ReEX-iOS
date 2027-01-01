@@ -2,7 +2,7 @@
 
 An open-source, modular, offline-first media suite for iOS built with SwiftUI, SwiftData, AVFoundation, WebKit, and FFmpegKit.
 
-Re:EX combines five tightly integrated workspaces under a unified App Hub (`org.reex.ios`), keeping all user libraries, scripts, bookmarks, lyrics, artwork, playback state, and backups stored as transparent, user-accessible files in the iOS **Files** app (`Documents/`).
+Re:EX combines six tightly integrated workspaces under a unified App Hub (`org.reex.ios`), keeping all user libraries, scripts, bookmarks, lyrics, artwork, playback state, and backups stored as transparent, user-accessible files in the iOS **Files** app (`Documents/`).
 
 ---
 
@@ -10,7 +10,8 @@ Re:EX combines five tightly integrated workspaces under a unified App Hub (`org.
 
 | Module | Description |
 | --- | --- |
-| **Re:EX** | Offline-first audio & video library player with 6-band real-time equalizer (`AVAudioEngine`), ReplayGain / track gain, synced `.lrc` lyrics, Picture-in-Picture, folder-to-filesystem synchronization, Creator profiles, listening stats, direct HTTP/HLS media downloader, and full uncompressed ZIP / JSON backup & restore. |
+| **Re:EX** | Offline-first audio & video library player with 6-band real-time equalizer (`AVAudioEngine`), ReplayGain / track gain, synced `.lrc` lyrics, Picture-in-Picture, folder-to-filesystem synchronization, Creator profiles, listening stats, parallel native HTTP/HLS + `yt-dlp` media downloader, and full uncompressed ZIP / JSON backup & restore. |
+| **Re:Tube** | Native-feeling video client with 5-tab navigation (Home, Shorts, Subscriptions, Library, 1-tap Re:EX Save), auto-hiding top header with inline search & speed toggle, double-tap ±seek HUD, long-press 2.0x boost, 2-finger pinch zoom (Fill/Fit), pull-to-refresh, Picture-in-Picture, SponsorBlock, Return YouTube Dislike, Passkey login, and smooth Shorts playback. |
 | **Re:watch** | High-performance local & remote video player supporting `.mp4`, `.mov`, `.m3u8` (HLS), `.mkv` / `.webm` remuxing via FFmpegKit, WebVTT (`.vtt`) subtitles, episode queue, playback resume positions, and background HTTP Range / HLS downloads. |
 | **Re:ZIP** | Offline & remote HTTP Range ZIP/CBZ archive reader with zero-extraction streaming, library organization, reading history, and optional passcode/biometric lock. |
 | **Re:volver** | Power-user WKWebView browser featuring multi-tab management, Greasemonkey-compatible UserScripts (`*.user.js`), PocketDev inspector & JS patches, APIWatcher, WebAuthn Passkey support (`ASAuthorizationController` + Safari handoff), and `URLSession` background downloads that continue after app termination. |
@@ -22,12 +23,13 @@ Re:EX combines five tightly integrated workspaces under a unified App Hub (`org.
 
 - **100% Transparent File Storage**: Every app stores its data in clean, customizable folders under `Documents/` (configured in `Documents/Paths.json`):
   - `ReEX/` — `Media/` (auto-synced with in-app folders), `Artwork/`, `Lyrics/` (`.lrc`), `Data/` (`library.json`, `playback.json`, `stats.json`, `cookies.txt`), `Import/`, `Backup/`
+  - `ReTube/` — `Data/` (player & enhancement settings)
   - `Revolver/` — `UserScripts/` (`*.user.js`), `Data/` (bookmarks, history, patches, settings), `Downloads/`
   - `ReZIP/` — `Library/`, `Saves/`, `Extract/`, `Data/`
   - `ReWatch/` — `Downloads/`, `Data/`
   - `ReVoice/` — `SFX/`, `Data/`
 - **Battery & Thermal Conscious**: Suspends UI progress observers when views are hidden, prefers hardware-offloaded `AVPlayer` when EQ is off, and cleanly manages video surfaces in background.
-- **Generic Media Extraction**: Built-in generic `yt-dlp` (`ytdlp-apple`) backend (`Sources/Services/YTDLPBackend.swift`) plus direct HTTP/HLS downloading and in-process FFmpegKit muxing/transcoding, without proprietary site-specific scrapers, private APIs, or hardcoded credentials.
+- **Fast Generic Media Extraction**: Single-pass `yt-dlp` (`ytdlp-apple`) plan resolution (`Sources/Services/YTDLPBackend.swift`) combined with parallel native `URLSession` downloading (`Sources/Services/DownloadManager.swift`) and in-process FFmpegKit muxing/transcoding, without proprietary site-specific scrapers, private APIs, or hardcoded credentials.
 
 ---
 

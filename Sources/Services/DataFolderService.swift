@@ -48,7 +48,8 @@ final class DataFolderService {
         - Paths.json : 全システムフォルダ名・パスの設定ファイル（アプリ設定から変更可）
         - ReEX/      : 音楽・動画（Media/ 内のフォルダはアプリのフォルダと完全同化）、ジャケット(Artwork/)、歌詞(.lrc)、管理JSON(Data/library.json, playback.json, stats.json, cookies.txt)、自動取込(Import/)、バックアップ(Backup/)
         - Revolver/  : ユーザースクリプト(UserScripts/*.user.js)、ブックマーク・履歴・パッチ・設定(Data/)、GMストレージ、APIWatcher
-        - ReZIP/     : 漫画ライブラリ(Library/)、セーブ(Saves/)、解凍(Extract/)、設定・ロック(Data/)
+        - ReZIP/     : 漫画・アーカイブライブラリ(Library/)、セーブ(Saves/)、解凍(Extract/)、設定・ロック(Data/)
+        - ReTube/    : 設定・ジェスチャー・パッチ状態(Data/settings.json)
         - ReWatch/   : ダウンロード(Downloads/)、視聴リスト・再生位置(Data/library.json)
         - ReVoice/   : カスタム効果音(SFX/)、効果音メタ(Data/custom_sfx.json)
         """

@@ -545,7 +545,7 @@ struct SettingsView: View {
                         }
                         .buttonStyle(.plain)
 
-                        Text("全アプリのデータ（ReEX / Revolver / ReZIP / ReWatch / ReVoice）をアプリ別フォルダへ整理し、歌詞(.lrc)・UserJS(.user.js)・ブックマーク・再生状態・統計もすべてファイルとして管理します。フォルダ名や相対パスも上の設定から自由に変更できます。")
+                        Text("全アプリのデータ（ReEX / Revolver / ReZIP / ReTube / ReWatch / ReVoice）をアプリ別フォルダへ整理し、歌詞(.lrc)・UserJS(.user.js)・ブックマーク・再生状態・統計もすべてファイルとして管理します。フォルダ名や相対パスも上の設定から自由に変更できます。")
                             .font(.caption2)
                             .foregroundStyle(ReEXTheme.textSecondary)
                     }

@@ -338,6 +338,12 @@ final class FullBackupArchiveService {
                         try? StreamingZip64Reader.extractEntryToDisk(zipURL: zipURL, entry: entry, destinationURL: dest) { _ in }
                     }
                     processedBytes += Int64(entry.uncompSize)
+                } else if let moduleSub = Self.extractSubpath(norm, afterDirectory: "ReTube") {
+                    let dest = docsRoot.appendingPathComponent("ReTube").appendingPathComponent(moduleSub)
+                    if !Self.shouldSkipExistingFile(at: dest, expectedSize: entry.uncompSize, fm: fm) {
+                        try? StreamingZip64Reader.extractEntryToDisk(zipURL: zipURL, entry: entry, destinationURL: dest) { _ in }
+                    }
+                    processedBytes += Int64(entry.uncompSize)
                 } else if let moduleSub = Self.extractSubpath(norm, afterDirectory: "ReWatch") {
                     let dest = docsRoot.appendingPathComponent("ReWatch").appendingPathComponent(moduleSub)
                     if !Self.shouldSkipExistingFile(at: dest, expectedSize: entry.uncompSize, fm: fm) {
