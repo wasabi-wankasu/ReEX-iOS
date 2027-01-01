@@ -31,8 +31,10 @@ struct SearchHubView: View {
 
     private var detectedURLString: String? {
         let trimmed = queryText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let extracted = YTDLPBackend.shared.extractHTTPURL(from: trimmed) else { return nil }
-        return extracted.absoluteString
+        let extracted = YTDLPBackend.shared.extractHTTPURL(from: trimmed)
+        let lower = extracted.lowercased()
+        guard lower.hasPrefix("http://") || lower.hasPrefix("https://") else { return nil }
+        return extracted
     }
 
     private var isExternalMusicURL: Bool {
@@ -430,7 +432,9 @@ struct SearchHubView: View {
                 urlString: urlString,
                 mode: mode,
                 videoQuality: videoQ,
-                audioFormat: audioF
+                audioFormat: audioF,
+                folderUID: nil,
+                playlistUID: nil
             )
         }
         let impact = UIImpactFeedbackGenerator(style: .light)

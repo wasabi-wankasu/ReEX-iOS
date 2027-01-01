@@ -662,12 +662,33 @@ final class DownloadManager: ObservableObject {
                     }
                 }
 
+                let normalized = await TrackMetadataNormalizer.shared.normalize(
+                    rawTitle: resolvedTitle,
+                    rawArtist: entry.artist,
+                    durationSeconds: exactDuration,
+                    preferredOfficialTitle: entry.preferredOfficialTitle,
+                    preferredOfficialArtist: entry.preferredOfficialArtist,
+                    useOnlineAPIs: true
+                )
+                var normalizedEntry = entry
+                normalizedEntry.artist = normalized.artist
+                if artworkFiles.isEmpty, let artURL = normalized.matchedArtworkURL {
+                    if let artData = try? await URLSession.shared.data(from: artURL).0, !artData.isEmpty {
+                        let artName = "\(itemUID)_official.jpg"
+                        let artDest = StoragePaths.artworkDirectory.appendingPathComponent(artName)
+                        if (try? artData.write(to: artDest)) != nil {
+                            artworkFiles.append(artName)
+                        }
+                    }
+                }
+
                 try persistCompletedMedia(
                     jobID: jobID,
                     job: job,
-                    entry: entry,
+                    entry: normalizedEntry,
                     itemUID: itemUID,
-                    resolvedTitle: resolvedTitle,
+                    resolvedTitle: normalized.title,
+                    originalTitle: normalized.didChange ? normalized.originalTitle : nil,
                     channelId: resolvedChannelId,
                     channelURL: resolvedChannelURL,
                     finalURL: finalURL,

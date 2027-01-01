@@ -753,14 +753,14 @@ enum SpatialVideoAudioMixBuilder {
             }
         )
 
-        var tapRef: Unmanaged<MTAudioProcessingTap>?
+        var tapRef: MTAudioProcessingTap?
         let err = MTAudioProcessingTapCreate(
             kCFAllocatorDefault,
             &callbacks,
             kMTAudioProcessingTapCreationFlag_PostEffects,
             &tapRef
         )
-        guard err == noErr, let createdTap = tapRef?.takeRetainedValue() else {
+        guard err == noErr, let createdTap = tapRef else {
             Unmanaged<Spatial51TapContext>.fromOpaque(rawContext).release()
             return nil
         }
