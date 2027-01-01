@@ -38,6 +38,12 @@ enum MediaSourcePlatform: String, Codable, CaseIterable, Identifiable, Sendable 
         }
         return .other
     }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        self = MediaSourcePlatform(rawValue: raw) ?? .other
+    }
 }
 
 // MARK: - Generic Remote Stream Track Item
@@ -58,15 +64,29 @@ struct OnlineTrackItem: Identifiable, Hashable, Sendable {
 // MARK: - Generic Netscape cookies.txt Store (`ReEX/Data/cookies.txt`)
 
 enum CookieStore {
-    private static let enabledKey = "reex_cookies_enabled_v1"
+    private static let enabledKey = "reex_cookies_enabled"
+    private static let legacyEnabledKey = "reex_cookies_enabled_v1"
 
     static var fileURL: URL {
         AppPathConfig.shared.fileURL(in: .reexData, fileName: "cookies.txt")
     }
 
     static var isEnabled: Bool {
-        get { UserDefaults.standard.bool(forKey: enabledKey) }
-        set { UserDefaults.standard.set(newValue, forKey: enabledKey) }
+        get {
+            if UserDefaults.standard.object(forKey: enabledKey) != nil {
+                return UserDefaults.standard.bool(forKey: enabledKey)
+            }
+            if UserDefaults.standard.object(forKey: legacyEnabledKey) != nil {
+                let val = UserDefaults.standard.bool(forKey: legacyEnabledKey)
+                UserDefaults.standard.set(val, forKey: enabledKey)
+                return val
+            }
+            return hasCookieFile
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: enabledKey)
+            UserDefaults.standard.removeObject(forKey: legacyEnabledKey)
+        }
     }
 
     static var hasCookieFile: Bool {

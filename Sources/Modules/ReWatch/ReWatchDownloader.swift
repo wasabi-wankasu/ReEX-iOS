@@ -13,6 +13,12 @@ enum ReWatchDownloadDestination: String, Codable, CaseIterable, Identifiable {
     case device = "本体 (Re:watch)"
     case sdCard = "SDカード / 外部フォルダ"
     var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        self = ReWatchDownloadDestination(rawValue: raw) ?? .device
+    }
 }
 
 enum ReWatchDownloadState: String, Codable {
@@ -21,6 +27,12 @@ enum ReWatchDownloadState: String, Codable {
     case completed
     case failed
     case cancelled
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        self = ReWatchDownloadState(rawValue: raw) ?? .paused
+    }
 }
 
 struct ReWatchDownloadJob: Identifiable, Codable, Equatable {
@@ -39,6 +51,65 @@ struct ReWatchDownloadJob: Identifiable, Codable, Equatable {
     var errorMessage: String? = nil
     var savedFilePath: String? = nil
     var createdAt: Date = Date()
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, sourceURLString, resolvedStreamURL, resolvedHeaders, fileName
+        case destination, state, bytesDownloaded, totalBytes, progress, statusText
+        case errorMessage, savedFilePath, createdAt
+    }
+
+    init(
+        id: String = "rwdl-\(UUID().uuidString.lowercased())",
+        title: String,
+        sourceURLString: String,
+        resolvedStreamURL: String? = nil,
+        resolvedHeaders: [String: String] = [:],
+        fileName: String,
+        destination: ReWatchDownloadDestination,
+        state: ReWatchDownloadState = .downloading,
+        bytesDownloaded: Int64 = 0,
+        totalBytes: Int64 = 0,
+        progress: Double = 0,
+        statusText: String = "準備中...",
+        errorMessage: String? = nil,
+        savedFilePath: String? = nil,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.title = title
+        self.sourceURLString = sourceURLString
+        self.resolvedStreamURL = resolvedStreamURL
+        self.resolvedHeaders = resolvedHeaders
+        self.fileName = fileName
+        self.destination = destination
+        self.state = state
+        self.bytesDownloaded = bytesDownloaded
+        self.totalBytes = totalBytes
+        self.progress = progress
+        self.statusText = statusText
+        self.errorMessage = errorMessage
+        self.savedFilePath = savedFilePath
+        self.createdAt = createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? "rwdl-\(UUID().uuidString.lowercased())"
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? "Untitled"
+        sourceURLString = (try? c.decodeIfPresent(String.self, forKey: .sourceURLString)) ?? ""
+        resolvedStreamURL = try? c.decodeIfPresent(String.self, forKey: .resolvedStreamURL)
+        resolvedHeaders = (try? c.decodeIfPresent([String: String].self, forKey: .resolvedHeaders)) ?? [:]
+        fileName = (try? c.decodeIfPresent(String.self, forKey: .fileName)) ?? "video.mp4"
+        destination = (try? c.decodeIfPresent(ReWatchDownloadDestination.self, forKey: .destination)) ?? .device
+        state = (try? c.decodeIfPresent(ReWatchDownloadState.self, forKey: .state)) ?? .paused
+        bytesDownloaded = (try? c.decodeIfPresent(Int64.self, forKey: .bytesDownloaded)) ?? 0
+        totalBytes = (try? c.decodeIfPresent(Int64.self, forKey: .totalBytes)) ?? 0
+        progress = (try? c.decodeIfPresent(Double.self, forKey: .progress)) ?? 0
+        statusText = (try? c.decodeIfPresent(String.self, forKey: .statusText)) ?? "準備中..."
+        errorMessage = try? c.decodeIfPresent(String.self, forKey: .errorMessage)
+        savedFilePath = try? c.decodeIfPresent(String.self, forKey: .savedFilePath)
+        createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? Date()
+    }
 }
 
 // MARK: - Resumable Background Download Manager (Direct HTTP Range + HLS .m3u8 + Resolver Plugins)

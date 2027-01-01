@@ -15,6 +15,12 @@ enum ReWatchSourceKind: String, Codable, Equatable {
     case reexMedia = "Re:EX動画"
     case remoteURL = "URL / HLS"
     case remoteStream = "ストリーム"
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        self = ReWatchSourceKind(rawValue: raw) ?? .remoteStream
+    }
 }
 
 enum ReWatchStatus: String, Codable, CaseIterable, Identifiable {
@@ -23,6 +29,12 @@ enum ReWatchStatus: String, Codable, CaseIterable, Identifiable {
     case completed = "視聴済み"
 
     var id: String { rawValue }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = (try? container.decode(String.self)) ?? ""
+        self = ReWatchStatus(rawValue: raw) ?? .unwatched
+    }
 }
 
 struct ReWatchItem: Identifiable, Codable, Equatable {
@@ -44,6 +56,71 @@ struct ReWatchItem: Identifiable, Codable, Equatable {
     var downloadURLString: String? = nil
     var subtitleURLString: String? = nil
     var isExpired: Bool? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, seriesName, sourceKind, urlString, bookmarkData, fileExtension
+        case status, lastPositionSeconds, durationSeconds, addedAt, lastWatchedAt
+        case externalKey, customHeaders, downloadURLString, subtitleURLString, isExpired
+    }
+
+    init(
+        id: String = UUID().uuidString,
+        title: String,
+        seriesName: String = "",
+        sourceKind: ReWatchSourceKind,
+        urlString: String,
+        bookmarkData: Data? = nil,
+        fileExtension: String = "",
+        status: ReWatchStatus = .unwatched,
+        lastPositionSeconds: Double = 0,
+        durationSeconds: Double = 0,
+        addedAt: Date = Date(),
+        lastWatchedAt: Date? = nil,
+        externalKey: String? = nil,
+        customHeaders: [String: String]? = nil,
+        downloadURLString: String? = nil,
+        subtitleURLString: String? = nil,
+        isExpired: Bool? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.seriesName = seriesName
+        self.sourceKind = sourceKind
+        self.urlString = urlString
+        self.bookmarkData = bookmarkData
+        self.fileExtension = fileExtension
+        self.status = status
+        self.lastPositionSeconds = lastPositionSeconds
+        self.durationSeconds = durationSeconds
+        self.addedAt = addedAt
+        self.lastWatchedAt = lastWatchedAt
+        self.externalKey = externalKey
+        self.customHeaders = customHeaders
+        self.downloadURLString = downloadURLString
+        self.subtitleURLString = subtitleURLString
+        self.isExpired = isExpired
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? UUID().uuidString
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? "Untitled"
+        seriesName = (try? c.decodeIfPresent(String.self, forKey: .seriesName)) ?? ""
+        sourceKind = (try? c.decodeIfPresent(ReWatchSourceKind.self, forKey: .sourceKind)) ?? .remoteStream
+        urlString = (try? c.decodeIfPresent(String.self, forKey: .urlString)) ?? ""
+        bookmarkData = try? c.decodeIfPresent(Data.self, forKey: .bookmarkData)
+        fileExtension = (try? c.decodeIfPresent(String.self, forKey: .fileExtension)) ?? ""
+        status = (try? c.decodeIfPresent(ReWatchStatus.self, forKey: .status)) ?? .unwatched
+        lastPositionSeconds = (try? c.decodeIfPresent(Double.self, forKey: .lastPositionSeconds)) ?? 0
+        durationSeconds = (try? c.decodeIfPresent(Double.self, forKey: .durationSeconds)) ?? 0
+        addedAt = (try? c.decodeIfPresent(Date.self, forKey: .addedAt)) ?? Date()
+        lastWatchedAt = try? c.decodeIfPresent(Date.self, forKey: .lastWatchedAt)
+        externalKey = try? c.decodeIfPresent(String.self, forKey: .externalKey)
+        customHeaders = try? c.decodeIfPresent([String: String].self, forKey: .customHeaders)
+        downloadURLString = try? c.decodeIfPresent(String.self, forKey: .downloadURLString)
+        subtitleURLString = try? c.decodeIfPresent(String.self, forKey: .subtitleURLString)
+        isExpired = try? c.decodeIfPresent(Bool.self, forKey: .isExpired)
+    }
 
     var progressRatio: Double {
         guard durationSeconds > 1 else { return status == .completed ? 1.0 : 0.0 }

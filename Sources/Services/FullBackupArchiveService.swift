@@ -318,8 +318,39 @@ final class FullBackupArchiveService {
 
                 let fileName = (norm as NSString).lastPathComponent
                 let ext = (fileName as NSString).pathExtension.lowercased()
+                let docsRoot = StoragePaths.documentsDirectory
 
-                if let mediaSub = Self.extractSubpath(norm, afterDirectory: "ReEXMedia")
+                if fileName == "Paths.json" && !norm.contains("/Backup/") {
+                    let dest = docsRoot.appendingPathComponent("Paths.json")
+                    if !fm.fileExists(atPath: dest.path) {
+                        try? StreamingZip64Reader.extractEntryToDisk(zipURL: zipURL, entry: entry, destinationURL: dest) { _ in }
+                    }
+                    processedBytes += Int64(entry.uncompSize)
+                } else if let moduleSub = Self.extractSubpath(norm, afterDirectory: "Revolver") {
+                    let dest = docsRoot.appendingPathComponent("Revolver").appendingPathComponent(moduleSub)
+                    if !Self.shouldSkipExistingFile(at: dest, expectedSize: entry.uncompSize, fm: fm) {
+                        try? StreamingZip64Reader.extractEntryToDisk(zipURL: zipURL, entry: entry, destinationURL: dest) { _ in }
+                    }
+                    processedBytes += Int64(entry.uncompSize)
+                } else if let moduleSub = Self.extractSubpath(norm, afterDirectory: "ReZIP") {
+                    let dest = docsRoot.appendingPathComponent("ReZIP").appendingPathComponent(moduleSub)
+                    if !Self.shouldSkipExistingFile(at: dest, expectedSize: entry.uncompSize, fm: fm) {
+                        try? StreamingZip64Reader.extractEntryToDisk(zipURL: zipURL, entry: entry, destinationURL: dest) { _ in }
+                    }
+                    processedBytes += Int64(entry.uncompSize)
+                } else if let moduleSub = Self.extractSubpath(norm, afterDirectory: "ReWatch") {
+                    let dest = docsRoot.appendingPathComponent("ReWatch").appendingPathComponent(moduleSub)
+                    if !Self.shouldSkipExistingFile(at: dest, expectedSize: entry.uncompSize, fm: fm) {
+                        try? StreamingZip64Reader.extractEntryToDisk(zipURL: zipURL, entry: entry, destinationURL: dest) { _ in }
+                    }
+                    processedBytes += Int64(entry.uncompSize)
+                } else if let moduleSub = Self.extractSubpath(norm, afterDirectory: "ReVoice") {
+                    let dest = docsRoot.appendingPathComponent("ReVoice").appendingPathComponent(moduleSub)
+                    if !Self.shouldSkipExistingFile(at: dest, expectedSize: entry.uncompSize, fm: fm) {
+                        try? StreamingZip64Reader.extractEntryToDisk(zipURL: zipURL, entry: entry, destinationURL: dest) { _ in }
+                    }
+                    processedBytes += Int64(entry.uncompSize)
+                } else if let mediaSub = Self.extractSubpath(norm, afterDirectory: "ReEXMedia")
                     ?? Self.extractSubpath(norm, afterDirectory: "Media") {
                     guard !fileName.isEmpty, supportedMediaExts.contains(ext) else {
                         completed += 1

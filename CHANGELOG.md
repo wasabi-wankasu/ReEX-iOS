@@ -2,6 +2,14 @@
 
 All notable changes to **Re:EX (`ReEX-iOS`)** will be documented in this file.
 
+## [1.0.1] - 2027-01-01
+
+### Added & Improved
+- **In-Place Update & Backward-Compatible Data Migration**:
+  - Added automatic `CFBundleVersion` (`CURRENT_PROJECT_VERSION`) incrementing via `github.run_number` and optional `marketing_version` / `build_number` inputs in `.github/workflows/build-ipa.yml` (keeping `org.reex.ios`).
+  - Restored legacy `CookieStore` `UserDefaults` key compatibility (`reex_cookies_enabled`) and added resilient `Decodable` fallbacks for `MediaSourcePlatform`, `ReWatchSourceKind`, `ReWatchStatus`, `ReWatchItem`, `ReWatchDownloadDestination`, `ReWatchDownloadState`, and `ReWatchDownloadJob`.
+  - Extended `FullBackupArchiveService.importFullBackupArchive` to cleanly restore multi-module directories (`Revolver/`, `ReZIP/`, `ReWatch/`, `ReVoice/`, `Paths.json`) alongside Re:EX media, artwork, lyrics, and library JSON.
+
 ## [1.0.0] - 2026-12-31
 
 ### Added
