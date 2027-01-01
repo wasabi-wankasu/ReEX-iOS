@@ -135,18 +135,30 @@ final class ReEXExtensionRegistry: ObservableObject {
     }
 
     func register(mediaResolver: any ReEXMediaResolverPlugin) {
-        guard !mediaResolvers.contains(where: { $0.id == mediaResolver.id }) else { return }
+        mediaResolvers.removeAll { $0.id == mediaResolver.id }
         mediaResolvers.append(mediaResolver)
     }
 
+    func unregister(mediaResolverID: String) {
+        mediaResolvers.removeAll { $0.id == mediaResolverID }
+    }
+
     func register(catalogProvider: any ReEXCatalogProviderPlugin) {
-        guard !catalogProviders.contains(where: { $0.id == catalogProvider.id }) else { return }
+        catalogProviders.removeAll { $0.id == catalogProvider.id }
         catalogProviders.append(catalogProvider)
     }
 
+    func unregister(catalogProviderID: String) {
+        catalogProviders.removeAll { $0.id == catalogProviderID }
+    }
+
     func register(browserExtension: any ReEXBrowserExtensionPlugin) {
-        guard !browserExtensions.contains(where: { $0.id == browserExtension.id }) else { return }
+        browserExtensions.removeAll { $0.id == browserExtension.id }
         browserExtensions.append(browserExtension)
+    }
+
+    func unregister(browserExtensionID: String) {
+        browserExtensions.removeAll { $0.id == browserExtensionID }
     }
 
     func register(appModule: any ReEXIntegratedAppModule) {

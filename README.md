@@ -10,7 +10,7 @@ Re:EX combines six tightly integrated workspaces under a unified App Hub (`org.r
 
 | Module | Description |
 | --- | --- |
-| **Re:EX** | Offline-first audio & video library player with 6-band real-time equalizer (`AVAudioEngine`), ReplayGain / track gain, synced `.lrc` lyrics, Picture-in-Picture, folder-to-filesystem synchronization, Creator profiles, listening stats, parallel native HTTP/HLS + `yt-dlp` media downloader, and full uncompressed ZIP / JSON backup & restore. |
+| **Re:EX** | Offline-first audio & video library player with 6-band real-time equalizer (`AVAudioEngine`), **5.1ch virtual surround & binaural spatial audio** (for both local music & MP4 videos), ReplayGain, synced `.lrc` lyrics, Picture-in-Picture, **hybrid song title normalization** (offline rules + iTunes / YT Music / MusicBrainz API + physical filename sync), **YT Music / YouTube / Niconico online search + external music playlist import**, parallel native HTTP/HLS + `yt-dlp` downloader, and full uncompressed ZIP / JSON backup & restore. |
 | **Re:Tube** | Native-feeling video client with 5-tab navigation (Home, Shorts, Subscriptions, Library, 1-tap Re:EX Save), auto-hiding top header with inline search & speed toggle, double-tap ±seek HUD, long-press 2.0x boost, 2-finger pinch zoom (Fill/Fit), pull-to-refresh, Picture-in-Picture, SponsorBlock, Return YouTube Dislike, Passkey login, and smooth Shorts playback. |
 | **Re:watch** | High-performance local & remote video player supporting `.mp4`, `.mov`, `.m3u8` (HLS), `.mkv` / `.webm` remuxing via FFmpegKit, WebVTT (`.vtt`) subtitles, episode queue, playback resume positions, and background HTTP Range / HLS downloads. |
 | **Re:ZIP** | Offline & remote HTTP Range ZIP/CBZ archive reader with zero-extraction streaming, library organization, reading history, and optional passcode/biometric lock. |
@@ -22,7 +22,8 @@ Re:EX combines six tightly integrated workspaces under a unified App Hub (`org.r
 ## Design Principles
 
 - **100% Transparent File Storage**: Every app stores its data in clean, customizable folders under `Documents/` (configured in `Documents/Paths.json`):
-  - `ReEX/` — `Media/` (auto-synced with in-app folders), `Artwork/`, `Lyrics/` (`.lrc`), `Data/` (`library.json`, `playback.json`, `stats.json`, `cookies.txt`), `Import/`, `Backup/`
+  - `ReEX/` — `Media/` (auto-synced with in-app folders), `Artwork/`, `Lyrics/` (`.lrc`), `Data/` (`library.json`, `playback.json`, `spatial.json`, `stats.json`, `cookies.txt`), `Import/`, `Backup/`
+  - `Addons/` — Runtime `.reexpack` add-on packs (imported via Files app without rebuilding; credentials stored locally in Keychain)
   - `ReTube/` — `Data/` (player & enhancement settings)
   - `Revolver/` — `UserScripts/` (`*.user.js`), `Data/` (bookmarks, history, patches, settings), `Downloads/`
   - `ReZIP/` — `Library/`, `Saves/`, `Extract/`, `Data/`

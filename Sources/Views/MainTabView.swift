@@ -19,7 +19,7 @@ struct MainTabView: View {
                     .tabItem { Label("ホーム", systemImage: "house.fill") }
                     .tag(AppRouter.Tab.home)
 
-                LocalSearchView()
+                SearchHubView()
                     .tabItem { Label("検索", systemImage: "magnifyingglass") }
                     .tag(AppRouter.Tab.search)
 

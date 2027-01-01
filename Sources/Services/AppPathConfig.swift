@@ -36,6 +36,7 @@ enum SystemPathKey: String, CaseIterable, Identifiable, Codable {
     case reexData
     case reexImport
     case reexBackup
+    case reexAddons
 
     // Re:volver
     case revolverUserScripts
@@ -68,7 +69,7 @@ enum SystemPathKey: String, CaseIterable, Identifiable, Codable {
 
     var group: AppFolderGroup {
         switch self {
-        case .reexMedia, .reexArtwork, .reexLyrics, .reexData, .reexImport, .reexBackup:
+        case .reexMedia, .reexArtwork, .reexLyrics, .reexData, .reexImport, .reexBackup, .reexAddons:
             return .reex
         case .revolverUserScripts, .revolverData, .revolverDownloads, .revolverGMStorage, .revolverAPIWatcher, .revolverDownloadedJS:
             return .revolver
@@ -91,6 +92,7 @@ enum SystemPathKey: String, CaseIterable, Identifiable, Codable {
         case .reexData: return "ライブラリ・再生・統計・Cookie"
         case .reexImport: return "自動取込フォルダ (Import)"
         case .reexBackup: return "バックアップ (Backup)"
+        case .reexAddons: return "追加コンテンツ (Addons)"
         case .revolverUserScripts: return "ユーザースクリプト (.user.js)"
         case .revolverData: return "ブックマーク・履歴・パスキー・設定"
         case .revolverDownloads: return "ブラウザダウンロード (BG対応)"
@@ -119,6 +121,7 @@ enum SystemPathKey: String, CaseIterable, Identifiable, Codable {
         case .reexData: return "ReEX/Data"
         case .reexImport: return "ReEX/Import"
         case .reexBackup: return "ReEX/Backup"
+        case .reexAddons: return "Addons"
         case .revolverUserScripts: return "Revolver/UserScripts"
         case .revolverData: return "Revolver/Data"
         case .revolverDownloads: return "Revolver/Downloads"

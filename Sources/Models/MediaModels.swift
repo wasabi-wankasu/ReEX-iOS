@@ -39,6 +39,8 @@ final class MediaItem {
     var searchQueryHint: String = ""
     /// Non-nil when moved to Trash; auto-purged after 30 days
     var deletedAt: Date? = nil
+    /// Original pre-normalized video/source title so users can restore it at any time
+    var originalTitle: String? = nil
 
     init(
         uid: String = "trk-\(UUID().uuidString.lowercased())",
@@ -66,7 +68,8 @@ final class MediaItem {
         loudnessGainDB: Double = 0.0,
         loudnessMeasured: Bool = false,
         searchQueryHint: String = "",
-        deletedAt: Date? = nil
+        deletedAt: Date? = nil,
+        originalTitle: String? = nil
     ) {
         self.uid = uid
         self.title = title
@@ -94,6 +97,7 @@ final class MediaItem {
         self.loudnessMeasured = loudnessMeasured
         self.searchQueryHint = searchQueryHint
         self.deletedAt = deletedAt
+        self.originalTitle = originalTitle
     }
 
     var isInTrash: Bool {

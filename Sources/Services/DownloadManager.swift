@@ -73,6 +73,8 @@ final class DownloadManager: ObservableObject {
         var platform: MediaSourcePlatform
         var needsMetadataResolve: Bool
         var autoCreatePlaylistForList: Bool
+        var preferredOfficialTitle: String? = nil
+        var preferredOfficialArtist: String? = nil
     }
 
     @Published var jobs: [DownloadJob] = []
@@ -93,7 +95,7 @@ final class DownloadManager: ObservableObject {
         self.modelContext = context
     }
 
-    /// One-tap instant download from an active remote stream, Re:Tube, or extension item.
+    /// One-tap instant download from an active remote stream, Re:Tube, external music importer, or extension item.
     func enqueueOnlineItem(
         _ item: OnlineTrackItem,
         mode: DownloadMode,
@@ -101,12 +103,14 @@ final class DownloadManager: ObservableObject {
         audioFormat: AudioOutputFormat? = nil,
         folderUID: String? = nil,
         playlistUID: String? = nil,
-        searchQueryHint: String = ""
+        searchQueryHint: String = "",
+        preferredOfficialTitle: String? = nil,
+        preferredOfficialArtist: String? = nil
     ) {
         enqueueEntry(
             id: item.id,
-            title: item.title,
-            artist: item.artist,
+            title: preferredOfficialTitle ?? item.title,
+            artist: preferredOfficialArtist ?? item.artist,
             webpageURL: item.webpageURL,
             duration: item.duration,
             thumbnailURL: item.thumbnailURL,
@@ -117,7 +121,9 @@ final class DownloadManager: ObservableObject {
             folderUID: folderUID,
             playlistUID: playlistUID,
             needsMetadataResolve: false,
-            autoCreatePlaylistForList: false
+            autoCreatePlaylistForList: false,
+            preferredOfficialTitle: preferredOfficialTitle,
+            preferredOfficialArtist: preferredOfficialArtist
         )
     }
 
@@ -183,7 +189,9 @@ final class DownloadManager: ObservableObject {
         folderUID: String?,
         playlistUID: String?,
         needsMetadataResolve: Bool,
-        autoCreatePlaylistForList: Bool
+        autoCreatePlaylistForList: Bool,
+        preferredOfficialTitle: String? = nil,
+        preferredOfficialArtist: String? = nil
     ) {
         guard !hasActiveDuplicate(url: webpageURL, mode: mode) else { return }
 
@@ -211,7 +219,9 @@ final class DownloadManager: ObservableObject {
             thumbnailURL: thumbnailURL,
             platform: platform,
             needsMetadataResolve: needsMetadataResolve,
-            autoCreatePlaylistForList: autoCreatePlaylistForList
+            autoCreatePlaylistForList: autoCreatePlaylistForList,
+            preferredOfficialTitle: preferredOfficialTitle,
+            preferredOfficialArtist: preferredOfficialArtist
         )
         jobs.insert(job, at: 0)
         jobPayloads[jobID] = entry
@@ -692,12 +702,33 @@ final class DownloadManager: ObservableObject {
                 }
             }
 
+            // Normalize title & artist using offline rules + official music APIs (or imported official metadata)
+            let normalized = await TrackMetadataNormalizer.shared.normalize(
+                rawTitle: resolvedTitle,
+                rawArtist: entry.artist,
+                durationSeconds: exactDuration,
+                preferredOfficialTitle: entry.preferredOfficialTitle,
+                preferredOfficialArtist: entry.preferredOfficialArtist,
+                useOnlineAPIs: true
+            )
+            var normalizedEntry = entry
+            normalizedEntry.artist = normalized.artist
+            if artworkFiles.isEmpty, let artURL = normalized.matchedArtworkURL {
+                if let artData = try? await URLSession.shared.data(from: artURL).0, !artData.isEmpty {
+                    let artName = "\(itemUID)_official.jpg"
+                    let artFile = StoragePaths.artworkDirectory.appendingPathComponent(artName)
+                    try? artData.write(to: artFile)
+                    artworkFiles.append(artName)
+                }
+            }
+
             try persistCompletedMedia(
                 jobID: jobID,
                 job: job,
-                entry: entry,
+                entry: normalizedEntry,
                 itemUID: itemUID,
-                resolvedTitle: resolvedTitle,
+                resolvedTitle: normalized.title,
+                originalTitle: normalized.didChange ? normalized.originalTitle : nil,
                 channelId: resolvedChannelId,
                 channelURL: resolvedChannelURL,
                 finalURL: finalURL,
@@ -755,6 +786,7 @@ final class DownloadManager: ObservableObject {
         entry: QueuedEntry,
         itemUID: String,
         resolvedTitle: String,
+        originalTitle: String?,
         channelId: String?,
         channelURL: String?,
         finalURL: URL,
@@ -767,6 +799,7 @@ final class DownloadManager: ObservableObject {
             ? finalURL.lastPathComponent
             : "\(relFolderPrefix)/\(finalURL.lastPathComponent)"
 
+        var finalMeasureURL = finalURL
         if let ctx = modelContext {
             let creatorUID = CreatorJSONService.shared.upsertCreator(
                 name: entry.artist,
@@ -791,8 +824,12 @@ final class DownloadManager: ObservableObject {
                 artworkFileNames: artworkFiles,
                 folderUID: job.targetFolderUID,
                 loudnessGainDB: 0.0,
-                loudnessMeasured: false
+                loudnessMeasured: false,
+                originalTitle: originalTitle
             )
+            // Rename physical media file cleanly to match the normalized song title
+            TrackMetadataNormalizer.renamePhysicalFileIfNeeded(for: media)
+            finalMeasureURL = media.localFileURL
             ctx.insert(media)
 
             if let plUID = job.targetPlaylistUID {
@@ -812,7 +849,7 @@ final class DownloadManager: ObservableObject {
                 && (!AppPreferences.shared.powerSaverModeEnabled || exactDuration <= 900)
             if shouldMeasureLoudness {
                 let targetUID = itemUID
-                let measureURL = finalURL
+                let measureURL = finalMeasureURL
                 Task.detached(priority: .utility) {
                     guard let measured = await FFmpegService.shared.measureLoudnessGainDB(fileURL: measureURL) else { return }
                     await MainActor.run { [weak self] in

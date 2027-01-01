@@ -22,6 +22,7 @@ struct DownloadView: View {
     @State private var selectedFolderUID: String? = nil
     @State private var selectedPlaylistUID: String? = nil
     @State private var showCookieBrowser = false
+    @State private var showExternalImportSheet = false
 
     var body: some View {
         NavigationStack {
@@ -48,6 +49,11 @@ struct DownloadView: View {
                 CookieBrowserView { pickedURL in
                     urlInput = pickedURL
                 }
+            }
+            .sheet(isPresented: $showExternalImportSheet) {
+                ExternalImportSheetView(initialURL: StreamingImportService.isExternalMusicServiceURL(urlInput) ? urlInput : "")
+                    .environmentObject(downloader)
+                    .environmentObject(preferences)
             }
             .onChange(of: router.incomingSharedURL) { _, shared in
                 if !shared.isEmpty {
@@ -354,6 +360,23 @@ struct DownloadView: View {
                 .frame(height: 36)
                 .background(ReEXTheme.surface)
                 .foregroundStyle(ReEXTheme.accent)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                showExternalImportSheet = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "square.and.arrow.down.on.square")
+                    Text("外部曲リスト")
+                        .lineLimit(1)
+                }
+                .font(.caption.weight(.bold))
+                .frame(maxWidth: .infinity)
+                .frame(height: 36)
+                .background(ReEXTheme.surface)
+                .foregroundStyle(.white)
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)

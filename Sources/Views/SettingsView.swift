@@ -18,7 +18,12 @@ struct SettingsView: View {
     @EnvironmentObject private var player: PlayerManager
 
     @State private var showEqualizer = false
+    @State private var showSpatialAudio = false
+    @State private var showTitleCleanup = false
+    @State private var showAddons = false
     @State private var showPathsSettings = false
+    @ObservedObject private var addonManager = ReEXAddonManager.shared
+    @ObservedObject private var spatial = SpatialAudioSettings.shared
     @State private var creatorJSONURL = ""
     @State private var creatorRawJSON = ""
     @State private var exportedJSON = ""
@@ -65,6 +70,82 @@ struct SettingsView: View {
                                 self.statusMessage = nil
                             }
                         }
+                    }
+
+                    // 0. Spatial Audio, Title Cleanup & Dynamic Add-on Packs (.reexpack)
+                    settingsCard(title: "立体音響・曲名整理・追加コンテンツ") {
+                        Button {
+                            showSpatialAudio = true
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "hifispeaker.2.fill")
+                                    .foregroundStyle(spatial.isEnabled ? ReEXTheme.accent : ReEXTheme.textSecondary)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("立体音響 (5.1ch 仮想サラウンド)")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                    Text(spatial.isEnabled ? "ON: \(spatial.preset.rawValue)" : "OFF（音楽・ローカルMP4動画に対応）")
+                                        .font(.caption2)
+                                        .foregroundStyle(ReEXTheme.textSecondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(ReEXTheme.textSecondary)
+                            }
+                            .frame(minHeight: 42)
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().overlay(Color.white.opacity(0.06))
+
+                        Button {
+                            showTitleCleanup = true
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "wand.and.stars")
+                                    .foregroundStyle(ReEXTheme.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("曲名の一括クリーニング")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                    Text("ノイズ除去・iTunes/YT Music/MusicBrainz照合・実ファイル名同期")
+                                        .font(.caption2)
+                                        .foregroundStyle(ReEXTheme.textSecondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(ReEXTheme.textSecondary)
+                            }
+                            .frame(minHeight: 42)
+                        }
+                        .buttonStyle(.plain)
+
+                        Divider().overlay(Color.white.opacity(0.06))
+
+                        Button {
+                            showAddons = true
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: "puzzlepiece.extension.fill")
+                                    .foregroundStyle(ReEXTheme.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("追加コンテンツ (.reexpack)")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                    Text("導入済み: \(addonManager.installedAddons.count) 件 · ファイルから後付け追加")
+                                        .font(.caption2)
+                                        .foregroundStyle(ReEXTheme.textSecondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(ReEXTheme.textSecondary)
+                            }
+                            .frame(minHeight: 42)
+                        }
+                        .buttonStyle(.plain)
                     }
 
                     // 1. Playback & Download Settings (with Custom ReEXToggle!)
@@ -815,6 +896,16 @@ struct SettingsView: View {
                 EqualizerView()
                     .environmentObject(player)
                     .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $showSpatialAudio) {
+                SpatialAudioSheetView()
+                    .presentationDetents([.large])
+            }
+            .sheet(isPresented: $showTitleCleanup) {
+                TitleCleanupSheetView()
+            }
+            .sheet(isPresented: $showAddons) {
+                AddonSettingsView()
             }
             .sheet(isPresented: $showPathsSettings) {
                 SystemPathsSettingsView()

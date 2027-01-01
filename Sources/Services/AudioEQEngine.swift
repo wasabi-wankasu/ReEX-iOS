@@ -157,6 +157,8 @@ final class AudioEQPlayer {
     private let playerNode = AVAudioPlayerNode()
     private let timePitch = AVAudioUnitTimePitch()
     private let eqNode = AVAudioUnitEQ(numberOfBands: 6)
+    private var spatialUnit: AVAudioUnit?
+    private var isSpatialAttached = false
 
     private var audioFile: AVAudioFile?
     private var sampleRate: Double = 44100
@@ -187,7 +189,14 @@ final class AudioEQPlayer {
     var onEnded: (() -> Void)?
 
     init() {
+        Spatial51AUAudioUnit.registerIfNeeded()
         configureEQBands()
+        AVAudioUnit.instantiate(with: Spatial51AUAudioUnit.componentDescription, options: []) { [weak self] unit, _ in
+            Task { @MainActor in
+                guard let self, let unit else { return }
+                self.spatialUnit = unit
+            }
+        }
         configChangeObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange,
             object: engine,
@@ -279,12 +288,25 @@ final class AudioEQPlayer {
             engine.disconnectNodeOutput(playerNode)
             engine.disconnectNodeOutput(timePitch)
             engine.disconnectNodeOutput(eqNode)
+            if let sp = spatialUnit, isSpatialAttached {
+                engine.disconnectNodeOutput(sp)
+            }
         }
 
-        // Connect playerNode -> timePitch -> eqNode with file format, then let mainMixerNode auto-convert (format: nil)
+        // Connect playerNode -> timePitch -> eqNode -> (optional spatialUnit) -> mainMixerNode
         engine.connect(playerNode, to: timePitch, format: format)
         engine.connect(timePitch, to: eqNode, format: format)
-        engine.connect(eqNode, to: engine.mainMixerNode, format: nil)
+        if let sp = spatialUnit {
+            if !isSpatialAttached {
+                engine.attach(sp)
+                isSpatialAttached = true
+            }
+            let stereoFormat = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 2)
+            engine.connect(eqNode, to: sp, format: stereoFormat)
+            engine.connect(sp, to: engine.mainMixerNode, format: nil)
+        } else {
+            engine.connect(eqNode, to: engine.mainMixerNode, format: nil)
+        }
 
         setRate(rate)
         applySettings(settings)

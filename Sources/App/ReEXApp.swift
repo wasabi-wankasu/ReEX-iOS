@@ -37,6 +37,7 @@ struct ReEXApp: App {
         _ = RevolverBackgroundDownloadManager.shared
         ReEXExtensionRegistry.shared.loadOptionalExtensionsIfPresent()
         ReEXExtensionRegistry.shared.register(mediaResolver: YTDLPMediaResolverPlugin())
+        _ = ReEXAddonManager.shared
         Self.cleanupTemporaryDirectory()
         DataFolderService.shared.ensureDirectoriesAndReadme()
         do {
@@ -104,7 +105,22 @@ struct ReEXApp: App {
                 .onOpenURL { url in
                     let scheme = url.scheme?.lowercased()
                     let ext = url.pathExtension.lowercased()
+                    if url.isFileURL && ext == "reexpack" {
+                        do {
+                            let imported = try ReEXAddonManager.shared.importPackFile(from: url)
+                            let names = imported.map(\.manifest.name).joined(separator: ", ")
+                            ReEXToastManager.shared.show("追加コンテンツを読み込みました (\(imported.count)件): \(names)", icon: "puzzlepiece.extension.fill")
+                        } catch {
+                            ReEXToastManager.shared.show("パック読み込み失敗: \(error.localizedDescription)", icon: "exclamationmark.triangle.fill")
+                        }
+                        return
+                    }
                     if url.isFileURL && ext == "json" {
+                        if let imported = try? ReEXAddonManager.shared.importPackFile(from: url), !imported.isEmpty {
+                            let names = imported.map(\.manifest.name).joined(separator: ", ")
+                            ReEXToastManager.shared.show("追加コンテンツを読み込みました (\(imported.count)件): \(names)", icon: "puzzlepiece.extension.fill")
+                            return
+                        }
                         AppHubManager.shared.switchToModule(AppHubManager.coreReEXID)
                         do {
                             let report = try CreatorJSONService.shared.importLibraryJSON(

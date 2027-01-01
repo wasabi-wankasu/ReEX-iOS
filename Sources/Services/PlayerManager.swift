@@ -426,6 +426,10 @@ final class PlayerManager: NSObject, ObservableObject {
             guard let self else { return }
             self.eqPlayer.applySettings(EqualizerSettings.shared)
         }
+        SpatialAudioSettings.shared.onEnabledChanged = { [weak self] in
+            guard let self else { return }
+            self.handleSpatialAudioToggleChanged()
+        }
     }
 
     private func startEQProgressTimer(interval: Double = 0.25) {
@@ -455,7 +459,27 @@ final class PlayerManager: NSObject, ObservableObject {
         activeEQTimerInterval = 0
     }
 
-    /// Seamlessly switches a currently playing local audio track between AVPlayer and AudioEQPlayer when EQ is toggled.
+    /// Seamlessly toggles 5.1ch spatial audio for both local audio (AVAudioEngine) and local videos (AVPlayer audioMix tap).
+    func handleSpatialAudioToggleChanged() {
+        guard let track = currentTrack, !isStreamingOnline else { return }
+        if track.isVideo {
+            if let item = player.currentItem {
+                if SpatialAudioSettings.shared.isEnabled {
+                    Task { [weak self] in
+                        let mix = await SpatialVideoAudioMixBuilder.buildAudioMix(for: item.asset)
+                        guard let self, self.player.currentItem === item, SpatialAudioSettings.shared.isEnabled else { return }
+                        item.audioMix = mix
+                    }
+                } else {
+                    item.audioMix = nil
+                }
+            }
+        } else {
+            handleEqualizerToggleChanged()
+        }
+    }
+
+    /// Seamlessly switches a currently playing local audio track between AVPlayer and AudioEQPlayer when EQ or Spatial Audio is toggled.
     func handleEqualizerToggleChanged() {
         eqPlayer.applySettings(EqualizerSettings.shared)
         guard let track = currentTrack, !track.isVideo, !isStreamingOnline else { return }
@@ -464,9 +488,9 @@ final class PlayerManager: NSObject, ObservableObject {
         let wasPlaying = isPlaying
         let effectiveGain = effectiveGainDB(for: track)
         eqPlayer.setTrackGainDB(effectiveGain, settings: EqualizerSettings.shared)
-        // Use ultra-low-power hardware-offloaded AVPlayer whenever EQ is OFF in Power Saver mode (or gain <= +0.5 dB)
+        // Use ultra-low-power hardware-offloaded AVPlayer whenever EQ & Spatial are OFF in Power Saver mode (or gain <= +0.5 dB)
         let allowGainEngine = !AppPreferences.shared.powerSaverModeEnabled && effectiveGain > 0.5
-        let wantEQ = EqualizerSettings.shared.isEnabled || allowGainEngine
+        let wantEQ = EqualizerSettings.shared.isEnabled || SpatialAudioSettings.shared.isEnabled || allowGainEngine
 
         if wantEQ && !isUsingEQEngine {
             player.pause()
@@ -1218,10 +1242,10 @@ final class PlayerManager: NSObject, ObservableObject {
         let effectiveGain = effectiveGainDB(for: track)
         eqPlayer.setTrackGainDB(effectiveGain, settings: EqualizerSettings.shared)
 
-        // Route local audio through AudioEQPlayer ONLY when EQ is enabled (or positive dB boost when Power Saver is OFF).
+        // Route local audio through AudioEQPlayer ONLY when EQ or Spatial 5.1ch is enabled (or positive dB boost when Power Saver is OFF).
         // Hardware-offloaded native AVPlayer consumes dramatically less CPU & heat during FLAC/MP3/M4A playback.
         let allowGainEngine = !AppPreferences.shared.powerSaverModeEnabled && effectiveGain > 0.5
-        if !track.isVideo && (EqualizerSettings.shared.isEnabled || allowGainEngine) {
+        if !track.isVideo && (EqualizerSettings.shared.isEnabled || SpatialAudioSettings.shared.isEnabled || allowGainEngine) {
             player.pause()
             player.replaceCurrentItem(with: nil)
             do {
@@ -1294,6 +1318,13 @@ final class PlayerManager: NSObject, ObservableObject {
         if let track = currentTrack {
             let db = effectiveGainDB(for: track)
             player.volume = min(max(pow(10.0, db / 20.0), 0.05), 1.0)
+            if track.isVideo && SpatialAudioSettings.shared.isEnabled {
+                Task { [weak self] in
+                    let mix = await SpatialVideoAudioMixBuilder.buildAudioMix(for: asset)
+                    guard let self, self.player.currentItem === item, SpatialAudioSettings.shared.isEnabled else { return }
+                    item.audioMix = mix
+                }
+            }
         } else {
             player.volume = 1.0
         }

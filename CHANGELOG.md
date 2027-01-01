@@ -2,6 +2,23 @@
 
 All notable changes to **Re:EX (`ReEX-iOS`)** will be documented in this file.
 
+## [1.0.3] - 2027-01-01
+
+### Added & Improved
+- **5.1ch Virtual Surround & Binaural Spatial Audio** (`SpatialAudioEngine.swift`, `SpatialAudioSheetView.swift`):
+  - Allocation-free real-time 5.1ch virtual surround DSP (`FL / FR / C / LFE / SL / SR`), binaural HRTF crossfeed (ITD/ILD), Schroeder room reverb, 8D 360° auto-rotation, and soft-clipper limiter.
+  - Works on BOTH local audio (`AVAudioEngine` custom `AUAudioUnit`) and local videos (`AVPlayer` + `MTAudioProcessingTap`), falling back to ultra-low-power `AVPlayer` whenever Spatial & EQ are OFF.
+  - One-tap `5.1ch` button in `FullPlayerView` opens the visual virtual speaker sheet; long-press toggles ON/OFF immediately with HUD & haptics; persisted in `Documents/ReEX/Data/spatial.json`.
+- **Hybrid Track Title Normalization & Batch Library Cleaner** (`TrackMetadataNormalizer.swift`, `TitleCleanupSheetView.swift`):
+  - Strips promotional bracket noise (`【公式MV】`, `(Official Video)`, `4K`, etc.) while preserving meaningful tags (`feat.`, `Remix`, `Live`, `Acoustic`, `cover`, `歌ってみた`), separates Artist/Title, and cross-checks keyless official APIs (iTunes Search API, YT Music, MusicBrainz).
+  - Keeps `MediaItem.originalTitle` for one-tap revert, auto-renames physical files under `Documents/ReEX/Media/` to match song titles, and adds a previewable batch cleaner in Settings.
+- **Online Search Hub, Link Direct DL & External Music Importer** (`SearchHubView.swift`, `OnlineSearchService.swift`, `InnerTubeService.swift`, `StreamingImportService.swift`, `ExternalImportSheetView.swift`):
+  - Restores clean OSS online search fixed to **YT Music / YouTube / ニコニコ動画** alongside Local search, artist channel browsing, and instant URL-detection direct download/playback in the search bar.
+  - Adds 2-stage external playlist/track importer (fast HTML/oEmbed/JSON-LD + headless `WKWebView` fallback + text list paste) matching tracks to YT Music/YouTube while preserving original official titles/artists and auto-creating Re:EX playlists.
+- **Generic `.reexpack` Add-on Pack Platform** (`ReEXAddonModels.swift`, `ReEXAddonManager.swift`, `AddonSettingsView.swift`, `Sources/Addons/Runtimes/`):
+  - Import single or multi-pack `.reexpack` files directly from the iOS **Files** app (`Documents/Addons/` or tap-to-open) with zero rebuilds; per-addon credentials/URLs stay strictly on-device in Keychain.
+  - Includes 4 lightweight, site-agnostic runtimes: Route Extractor (Re:volver), Gallery Collector with streaming ZIP & low-RAM frame-ZIP→GIF (Re:volver), Remote Media Hub (Re:watch), and Remote Archive Hub (Re:ZIP).
+
 ## [1.0.2] - 2027-01-01
 
 ### Added & Improved

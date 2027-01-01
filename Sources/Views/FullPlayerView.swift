@@ -22,7 +22,9 @@ struct FullPlayerView: View {
     @State private var showQueueSheet = false
     @State private var showSleepTimerSheet = false
     @State private var showEqualizerSheet = false
+    @State private var showSpatialSheet = false
     @State private var showTrackInfoSheet = false
+    @ObservedObject private var spatial = SpatialAudioSettings.shared
     @State private var showLyricsEditorSheet = false
     @State private var showLyricsPickerSheet = false
     @State private var lyricsDraftText = ""
@@ -127,6 +129,10 @@ struct FullPlayerView: View {
             EqualizerView()
                 .environmentObject(player)
                 .presentationDetents([.medium, .large])
+        }
+        .sheet(isPresented: $showSpatialSheet) {
+            SpatialAudioSheetView()
+                .presentationDetents([.large])
         }
         .sheet(isPresented: $showTrackInfoSheet) {
             if let track = player.currentTrack {
@@ -845,6 +851,35 @@ struct FullPlayerView: View {
                 Label("EQ", systemImage: "slider.vertical.3")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(EqualizerSettings.shared.isEnabled ? ReEXTheme.accent : ReEXTheme.textSecondary)
+            }
+
+            Spacer()
+
+            // Slot 2.5: Spatial Audio 5.1ch (Tap = Sheet, Long-Press = Instant ON/OFF)
+            HStack(spacing: 4) {
+                Image(systemName: spatial.isEnabled ? "hifispeaker.2.fill" : "hifispeaker.2")
+                Text(spatial.activeShortBadge)
+            }
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(spatial.isEnabled ? ReEXTheme.accent : ReEXTheme.textSecondary)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(spatial.isEnabled ? ReEXTheme.accent.opacity(0.16) : Color.clear)
+            .clipShape(Capsule())
+            .contentShape(Rectangle())
+            .onTapGesture {
+                showSpatialSheet = true
+            }
+            .onLongPressGesture(minimumDuration: 0.35) {
+                let impact = UIImpactFeedbackGenerator(style: .medium)
+                impact.impactOccurred()
+                spatial.toggleQuick()
+                flashHUD(
+                    icon: spatial.isEnabled ? spatial.preset.systemImage : "speaker.slash.fill",
+                    title: spatial.isEnabled ? spatial.preset.rawValue : "立体音響 OFF",
+                    subtitle: spatial.isEnabled ? "5.1ch 仮想サラウンド" : "標準ステレオ"
+                )
+                scheduleAutoHideIfVideo()
             }
 
             Spacer()
