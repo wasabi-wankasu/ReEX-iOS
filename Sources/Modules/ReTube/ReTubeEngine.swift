@@ -244,6 +244,9 @@ final class ReTubeViewModel: NSObject, ObservableObject, WKNavigationDelegate, W
         let seekStep = fileDTO?.seekStepSeconds ?? (defaults.object(forKey: Self.keySeekStep) as? Int ?? 10)
         let rate = fileDTO?.defaultPlaybackRate ?? (defaults.object(forKey: Self.keyPlaybackRate) as? Double ?? 1.0)
 
+        let clampedSeekStep = [5, 10, 15, 30].contains(seekStep) ? seekStep : 10
+        let clampedRate = max(0.5, min(2.0, rate))
+
         self.adBlockEnabled = adBlock
         self.sponsorBlockEnabled = sponsorBlock
         self.hideShortsEnabled = hideShorts
@@ -251,8 +254,8 @@ final class ReTubeViewModel: NSObject, ObservableObject, WKNavigationDelegate, W
         self.returnDislikeEnabled = ryd
         self.hideAppUpsellEnabled = hideUpsell
         self.nativeGesturesEnabled = gestures
-        self.seekStepSeconds = [5, 10, 15, 30].contains(seekStep) ? seekStep : 10
-        self.defaultPlaybackRate = max(0.5, min(2.0, rate))
+        self.seekStepSeconds = clampedSeekStep
+        self.defaultPlaybackRate = clampedRate
         self.isBootstrapping = false
 
         let config = WKWebViewConfiguration()
@@ -268,8 +271,8 @@ final class ReTubeViewModel: NSObject, ObservableObject, WKNavigationDelegate, W
             bgPlay: bgPlay,
             hideUpsell: hideUpsell,
             nativeGestures: gestures,
-            seekStep: self.seekStepSeconds,
-            defaultRate: self.defaultPlaybackRate
+            seekStep: clampedSeekStep,
+            defaultRate: clampedRate
         )
         config.userContentController.addUserScript(
             WKUserScript(source: initialConfigJS, injectionTime: .atDocumentStart, forMainFrameOnly: false)
