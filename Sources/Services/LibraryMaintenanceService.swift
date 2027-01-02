@@ -208,6 +208,13 @@ final class LibraryMaintenanceService {
             }
         }
 
+        // 3. Backfill missing YouTube / Niconico channel avatars for existing creators
+        let avatarFixed = await CreatorJSONService.shared.backfillMissingCreatorAvatars(
+            context: context,
+            maxCount: force ? 50 : 10
+        )
+        fixedCount += avatarFixed
+
         if fixedCount > 0 {
             try? context.save()
         }

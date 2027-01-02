@@ -2,6 +2,22 @@
 
 All notable changes to **Re:EX (`ReEX-iOS`)** will be documented in this file.
 
+## [1.0.5] - 2027-01-02
+
+### Added & Improved
+- **Channel / Creator Avatar Auto-Fetch & Backfill** (`InnerTubeService.swift`, `CreatorJSONService.swift`, `LibraryMaintenanceService.swift`, `ReEXApp.swift`):
+  - Automatically resolves and caches YouTube (InnerTube `browse` / channel `og:image` / artist fallback) and Niconico user avatars whenever creators are registered.
+  - Auto-backfills missing avatars for existing creators passively on app launch and in full during Library "今すぐ修復" maintenance.
+- **High-Speed Parallel Downloads & Zero-Reencode M4A Fast Copy** (`InnerTubeService.swift`, `YTDLPBackend.swift`, `DownloadManager.swift`):
+  - Adds a pure-Swift parallel InnerTube stream race (`ANDROID_VR` / `IOS` / `TVHTML5_SIMPLY_EMBEDDED_PLAYER`) with 3-hour TTL cache & single-flight deduplication (`~0.25–0.5s` fresh, `0ms` when already streaming the track), bypassing Python `yt-dlp` startup latency.
+  - Upgrades `NativeStreamingDownloader` to a 4-way parallel HTTP Range chunk downloader (`2.5 MB` chunks with per-chunk retry and live `MB/s` telemetry) to bypass single-connection CDN throttling.
+  - Adds a `0.1s` zero-reencode direct M4A move path when downloading `.m4aBest` audio that is already AAC/M4A.
+- **Instant Background Online Streaming & Prefetching** (`PlayerManager.swift`, `SearchHubView.swift`, `ArtistChannelView.swift`):
+  - Uses the pure-Swift parallel stream resolver first (with automatic cache-busted fallback to `yt-dlp`) and wraps background / lock-screen stream resolution & video upgrades with `UIApplication.shared.beginBackgroundTask` so playback transitions never stall when locked or backgrounded.
+  - Always prefetches & pre-warms `AVURLAsset` for the next track in the online queue for near-`0s` skipping and auto-advance; speculatively warms top search/channel results when Power Saver mode is OFF.
+- **Smart Auto-Playlists in Library** (`LibraryView.swift`):
+  - Adds dynamic auto-updating Smart Playlists (**よく聴く Top 25**, **最近追加した曲**, **お気に入り**) to both the Tracks strip and Playlists tab with instant Play / Shuffle and locked-folder isolation.
+
 ## [1.0.4] - 2027-01-02
 
 ### Added & Improved

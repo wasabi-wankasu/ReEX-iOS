@@ -939,6 +939,28 @@ final class PlayerManager: NSObject, ObservableObject {
         prefetchUpcomingOnlineTracks()
     }
 
+    private func onlineMaxVideoHeight() -> Int {
+        (AppPreferences.shared.powerSaverModeEnabled && AppPreferences.shared.limitOnlineVideoTo720pInPowerSaver) ? 720 : 1080
+    }
+
+    private func beginOnlineResolveBackgroundTask(name: String) -> UIBackgroundTaskIdentifier {
+        var bgID: UIBackgroundTaskIdentifier = .invalid
+        bgID = UIApplication.shared.beginBackgroundTask(withName: name) {
+            if bgID != .invalid {
+                UIApplication.shared.endBackgroundTask(bgID)
+                bgID = .invalid
+            }
+        }
+        return bgID
+    }
+
+    private func endOnlineResolveBackgroundTask(_ bgID: inout UIBackgroundTaskIdentifier) {
+        if bgID != .invalid {
+            UIApplication.shared.endBackgroundTask(bgID)
+            bgID = .invalid
+        }
+    }
+
     private func startOnlineStream(
         item: OnlineTrackItem,
         wantVideo: Bool,
@@ -952,29 +974,68 @@ final class PlayerManager: NSObject, ObservableObject {
 
         streamResolveTask = Task { [weak self] in
             guard let self else { return }
+            var bgTaskID = self.beginOnlineResolveBackgroundTask(name: "ReEXOnlineStreamResolve")
+            defer { self.endOnlineResolveBackgroundTask(&bgTaskID) }
+
             guard let sourceURL = URL(string: item.webpageURL) else {
                 self.isLoadingStream = false
                 self.streamingError = "URL の形式が正しくありません"
                 return
             }
 
-            if let resolved = await ReEXExtensionRegistry.shared.resolveStream(for: sourceURL, preferVideo: wantVideo) {
-                guard !Task.isCancelled, self.activeOnlineItem?.id == item.id, self.isStreamingOnline else { return }
-                let host = resolved.url.host ?? ""
-                let cookies = !resolved.cookies.isEmpty ? resolved.cookies : (host.isEmpty ? [] : CookieStore.httpCookies(forHost: host))
-                self.mountDirectAVPlayerStream(
-                    item: item,
-                    url: resolved.url,
-                    headers: resolved.headers,
-                    cookies: cookies,
-                    hasVideo: wantVideo,
-                    stage: 1,
-                    wantVideo: wantVideo,
-                    resumeAt: resumeAt
-                )
-                return
+            // Ensure audio session stays active during lock-screen / background track transitions
+            try? AVAudioSession.sharedInstance().setActive(true)
+
+            if bypassCache {
+                await InnerTubeService.shared.invalidateStreamCache(for: item.webpageURL)
             }
 
+            // Stage 0: Pure-Swift parallel InnerTube stream race (0ms if cached/prefetched, ~0.25-0.5s fresh)
+            if startingStage <= 0 || (!bypassCache && startingStage <= 1) {
+                if InnerTubeService.extractYouTubeVideoID(from: item.webpageURL) != nil {
+                    let maxH = self.onlineMaxVideoHeight()
+                    if let fast = await InnerTubeService.shared.resolveFastStream(for: item.webpageURL, maxHeight: maxH),
+                       let picked = fast.playableURL(preferVideo: wantVideo) {
+                        guard !Task.isCancelled, self.activeOnlineItem?.id == item.id, self.isStreamingOnline else { return }
+                        let host = picked.url.host ?? ""
+                        let cookies = host.isEmpty ? [] : CookieStore.httpCookies(forHost: host)
+                        let hasVideo = wantVideo && (fast.hlsURL != nil || fast.muxedURL != nil)
+                        self.mountDirectAVPlayerStream(
+                            item: item,
+                            url: picked.url,
+                            headers: fast.headers,
+                            cookies: cookies,
+                            hasVideo: hasVideo,
+                            stage: 0,
+                            wantVideo: wantVideo,
+                            resumeAt: resumeAt
+                        )
+                        return
+                    }
+                }
+            }
+
+            // Stage 1: Extension / yt-dlp resolver fallback (supports Niconico, TikTok, SoundCloud, etc.)
+            if startingStage <= 1 {
+                if let resolved = await ReEXExtensionRegistry.shared.resolveStream(for: sourceURL, preferVideo: wantVideo) {
+                    guard !Task.isCancelled, self.activeOnlineItem?.id == item.id, self.isStreamingOnline else { return }
+                    let host = resolved.url.host ?? ""
+                    let cookies = !resolved.cookies.isEmpty ? resolved.cookies : (host.isEmpty ? [] : CookieStore.httpCookies(forHost: host))
+                    self.mountDirectAVPlayerStream(
+                        item: item,
+                        url: resolved.url,
+                        headers: resolved.headers,
+                        cookies: cookies,
+                        hasVideo: wantVideo,
+                        stage: 1,
+                        wantVideo: wantVideo,
+                        resumeAt: resumeAt
+                    )
+                    return
+                }
+            }
+
+            // Stage 2: Direct media URL playback fallback
             guard !Task.isCancelled, self.activeOnlineItem?.id == item.id, self.isStreamingOnline else { return }
             let host = sourceURL.host ?? ""
             let cookies = host.isEmpty ? [] : CookieStore.httpCookies(forHost: host)
@@ -1058,7 +1119,8 @@ final class PlayerManager: NSObject, ObservableObject {
         let expectedID = item.id
         streamStartupWatchdogTask?.cancel()
         streamStartupWatchdogTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 8_500_000_000)
+            let timeoutNs: UInt64 = stage == 0 ? 5_500_000_000 : 8_500_000_000
+            try? await Task.sleep(nanoseconds: timeoutNs)
             guard !Task.isCancelled, let self else { return }
             guard self.isStreamingOnline,
                   self.isPlaying,
@@ -1094,6 +1156,16 @@ final class PlayerManager: NSObject, ObservableObject {
                 switch observedItem.status {
                 case .failed:
                     self.streamStartupWatchdogTask?.cancel()
+                    if stage == 0 {
+                        // Stage 0 fast URL expired or rejected -> transparently escalate to Stage 1 (yt-dlp)
+                        self.escalateStreamFallback(
+                            for: item,
+                            failedStage: 0,
+                            wantVideo: wantVideo,
+                            resumeAt: max(self.currentTime, resumeAt)
+                        )
+                        return
+                    }
                     self.isLoadingStream = false
                     self.streamingError = observedItem.error?.localizedDescription ?? "ストリームの再生に失敗しました"
 
@@ -1147,6 +1219,16 @@ final class PlayerManager: NSObject, ObservableObject {
         resumeAt: Double
     ) {
         guard isStreamingOnline, activeOnlineItem?.id == item.id else { return }
+        if failedStage == 0 {
+            startOnlineStream(
+                item: item,
+                wantVideo: wantVideo,
+                startingStage: 1,
+                resumeAt: resumeAt,
+                bypassCache: true
+            )
+            return
+        }
         isLoadingStream = false
         streamingError = "ストリームの読み込みがタイムアウトしました"
     }
@@ -1164,7 +1246,32 @@ final class PlayerManager: NSObject, ObservableObject {
         videoUpgradeTask?.cancel()
         videoUpgradeTask = Task { [weak self] in
             guard let self else { return }
-            defer { self.isUpgradingToVideoStream = false }
+            var bgTaskID = self.beginOnlineResolveBackgroundTask(name: "ReEXOnlineVideoUpgrade")
+            defer {
+                self.isUpgradingToVideoStream = false
+                self.endOnlineResolveBackgroundTask(&bgTaskID)
+            }
+
+            // Fast path (0ms if cached from audio playback): reuse InnerTube fast video/HLS stream
+            if InnerTubeService.extractYouTubeVideoID(from: item.webpageURL) != nil,
+               let fast = await InnerTubeService.shared.resolveFastStream(for: item.webpageURL, maxHeight: self.onlineMaxVideoHeight()),
+               let videoURL = fast.hlsURL ?? fast.muxedURL {
+                guard !Task.isCancelled, self.activeOnlineItem?.id == item.id, self.isStreamingOnline else { return }
+                let host = videoURL.host ?? ""
+                let cookies = host.isEmpty ? [] : CookieStore.httpCookies(forHost: host)
+                self.mountDirectAVPlayerStream(
+                    item: item,
+                    url: videoURL,
+                    headers: fast.headers,
+                    cookies: cookies,
+                    hasVideo: true,
+                    stage: 0,
+                    wantVideo: true,
+                    resumeAt: max(self.currentTime, resumeAt)
+                )
+                return
+            }
+
             if let resolved = await ReEXExtensionRegistry.shared.resolveStream(for: sourceURL, preferVideo: true) {
                 guard !Task.isCancelled, self.activeOnlineItem?.id == item.id, self.isStreamingOnline else { return }
                 let host = resolved.url.host ?? ""
@@ -1183,9 +1290,58 @@ final class PlayerManager: NSObject, ObservableObject {
         }
     }
 
-    func prefetchOnlineTracks(_ items: [OnlineTrackItem]) {}
+    /// Speculatively warms top search results for 0-second tap-to-play.
+    /// Respects Power Saver mode (skipped when Power Saver is ON to save battery/network).
+    func prefetchOnlineTracks(_ items: [OnlineTrackItem]) {
+        guard !AppPreferences.shared.powerSaverModeEnabled else { return }
+        let candidates = items.filter { InnerTubeService.extractYouTubeVideoID(from: $0.webpageURL) != nil }
+        guard !candidates.isEmpty else { return }
+        let topSlice = Array(candidates.prefix(3))
+        let maxH = onlineMaxVideoHeight()
+        Task.detached(priority: .utility) {
+            await InnerTubeService.shared.prefetchStreams(for: topSlice, maxHeight: maxH)
+        }
+    }
 
-    private func prefetchUpcomingOnlineTracks() {}
+    /// Always warms the next track in the active online queue so background/lock-screen
+    /// auto-advance and Next Track transitions happen in ~0 seconds.
+    private func prefetchUpcomingOnlineTracks() {
+        prefetchTask?.cancel()
+        guard !onlineQueue.isEmpty else { return }
+        let countToWarm = AppPreferences.shared.powerSaverModeEnabled ? 1 : 2
+        var upcoming: [OnlineTrackItem] = []
+        for offset in 1...countToWarm {
+            let idx = onlineIndex + offset
+            if idx < onlineQueue.count {
+                upcoming.append(onlineQueue[idx])
+            }
+        }
+        guard !upcoming.isEmpty else { return }
+        let wantVideo = AppPreferences.shared.streamWithVideoByDefault || showVideoSurface
+        let maxH = onlineMaxVideoHeight()
+
+        prefetchTask = Task { [weak self] in
+            // Short settle delay so active track gets 100% bandwidth first
+            try? await Task.sleep(nanoseconds: 800_000_000)
+            guard !Task.isCancelled else { return }
+            await InnerTubeService.shared.prefetchStreams(for: upcoming, maxHeight: maxH)
+            guard !Task.isCancelled, let self, let nextItem = upcoming.first else { return }
+
+            // Pre-build AVURLAsset for the immediate next track so AVPlayer mounts it instantaneously
+            if let fast = await InnerTubeService.shared.cachedFastStream(for: nextItem.webpageURL, maxHeight: maxH),
+               let picked = fast.playableURL(preferVideo: wantVideo) {
+                guard !Task.isCancelled else { return }
+                let host = picked.url.host ?? ""
+                let cookies = host.isEmpty ? [] : CookieStore.httpCookies(forHost: host)
+                let asset = Self.makeStreamAsset(url: picked.url, headers: fast.headers, cookies: cookies)
+                let key = "\(nextItem.id)|\(wantVideo ? "v" : "a")"
+                if self.prewarmedAssets.count >= 4 {
+                    self.prewarmedAssets.removeAll()
+                }
+                self.prewarmedAssets[key] = asset
+            }
+        }
+    }
 
     private static func makeStreamAsset(url: URL, headers: [String: String], cookies: [HTTPCookie]) -> AVURLAsset {
         var options: [String: Any] = [:]

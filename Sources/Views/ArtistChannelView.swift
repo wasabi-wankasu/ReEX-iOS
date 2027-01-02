@@ -136,6 +136,7 @@ struct ArtistChannelView: View {
             .task {
                 tracks = await InnerTubeService.shared.fetchChannelTracks(channelId: channelId, artistName: artistName)
                 isLoading = false
+                player.prefetchOnlineTracks(tracks)
             }
         }
     }

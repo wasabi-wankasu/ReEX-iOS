@@ -397,12 +397,91 @@ final class DownloadManager: ObservableObject {
                 finalURL = finalized.url
                 formatLabel = finalized.formatLabel
             } else {
-                // Single-pass yt-dlp plan -> parallel native URLSession download (releases Python GIL immediately!)
-                updateJob(jobID, progress: 0.06, status: "リンクを高速解析中...")
-                let plan = try await YTDLPBackend.shared.resolveDownloadPlan(
-                    for: entry.webpageURL,
-                    maxHeight: job.mode == .video ? job.videoQuality.maxHeight : nil
-                )
+                // Stage 0: Pure-Swift ultra-fast InnerTube race (0ms if cached from active stream, ~0.3s fresh — bypasses Python!)
+                let requestedHeight = job.mode == .video ? (job.videoQuality.maxHeight ?? 1080) : 1080
+                let isPlaylistURL = entry.webpageURL.lowercased().contains("list=")
+                var resolvedPlan: YTDLPBackend.DownloadPlan? = nil
+
+                if !isPlaylistURL, InnerTubeService.extractYouTubeVideoID(from: entry.webpageURL) != nil {
+                    updateJob(jobID, progress: 0.05, status: "最速ストリーム解決中...")
+                    if let fast = await InnerTubeService.shared.resolveFastStream(for: entry.webpageURL, maxHeight: requestedHeight) {
+                        let audioCand: YTDLPBackend.StreamCandidate? = fast.audioURL.map {
+                            YTDLPBackend.StreamCandidate(
+                                url: $0,
+                                ext: fast.audioIsAACM4A ? "m4a" : "webm",
+                                headers: fast.headers,
+                                isHLS: false,
+                                hasVideo: false,
+                                hasAudio: true,
+                                height: 0,
+                                bitrate: fast.audioIsAACM4A ? 128_000 : 160_000,
+                                filesize: 0
+                            )
+                        }
+                        let videoCand: YTDLPBackend.StreamCandidate? = fast.videoURL.map {
+                            YTDLPBackend.StreamCandidate(
+                                url: $0,
+                                ext: "mp4",
+                                headers: fast.headers,
+                                isHLS: false,
+                                hasVideo: true,
+                                hasAudio: false,
+                                height: fast.videoHeight,
+                                bitrate: 0,
+                                filesize: 0
+                            )
+                        }
+                        let muxedCand: YTDLPBackend.StreamCandidate? = fast.muxedURL.map {
+                            YTDLPBackend.StreamCandidate(
+                                url: $0,
+                                ext: "mp4",
+                                headers: fast.headers,
+                                isHLS: false,
+                                hasVideo: true,
+                                hasAudio: true,
+                                height: fast.videoHeight > 0 ? fast.videoHeight : 360,
+                                bitrate: 0,
+                                filesize: 0
+                            )
+                        }
+                        let hasUsableStream = (job.mode == .audio && (audioCand != nil || muxedCand != nil))
+                            || (job.mode == .video && ((videoCand != nil && audioCand != nil) || muxedCand != nil))
+
+                        if hasUsableStream {
+                            let info = YTDLPMediaInfo(
+                                id: fast.videoId,
+                                title: fast.title,
+                                uploader: fast.artist,
+                                channelId: fast.channelId,
+                                channelURL: fast.channelURL,
+                                webpageURL: entry.webpageURL,
+                                duration: fast.durationSeconds,
+                                thumbnailURL: fast.thumbnailURL ?? entry.thumbnailURL,
+                                platform: .other
+                            )
+                            resolvedPlan = YTDLPBackend.DownloadPlan(
+                                info: info,
+                                playlistTitle: nil,
+                                playlistEntries: [info],
+                                muxedStream: muxedCand,
+                                videoStream: videoCand,
+                                audioStream: audioCand
+                            )
+                        }
+                    }
+                }
+
+                // Fallback: Single-pass yt-dlp plan -> 4-way parallel native Range download
+                let plan: YTDLPBackend.DownloadPlan
+                if let fastPlan = resolvedPlan {
+                    plan = fastPlan
+                } else {
+                    updateJob(jobID, progress: 0.06, status: "リンクを高速解析中...")
+                    plan = try await YTDLPBackend.shared.resolveDownloadPlan(
+                        for: entry.webpageURL,
+                        maxHeight: job.mode == .video ? job.videoQuality.maxHeight : nil
+                    )
+                }
                 if Task.isCancelled { return }
 
                 // Expand multi-entry playlist into individual concurrent jobs cleanly!
@@ -788,6 +867,14 @@ final class DownloadManager: ObservableObject {
             }
             return (outputURL, wasTranscoded ? "MP4 (H.264)" : "MP4")
         } else {
+            if job.audioFormat == .m4aBest, rawInputURL.pathExtension.lowercased() == "m4a" {
+                updateJob(jobID, progress: 0.90, status: "M4A を高速保存中...", speed: "")
+                let fastName = DataFolderService.makeSafeMediaFileName(title: title, uid: itemUID, ext: "m4a")
+                let outputURL = mediaDir.appendingPathComponent(fastName)
+                try? FileManager.default.removeItem(at: outputURL)
+                try FileManager.default.moveItem(at: rawInputURL, to: outputURL)
+                return (outputURL, "M4A")
+            }
             updateJob(jobID, progress: 0.82, status: "FFmpeg で \(job.audioFormat.rawValue) に変換中...", speed: "")
             let safeStem = String(DataFolderService.makeSafeMediaFileName(title: title, uid: itemUID, ext: "").dropLast())
             let converted = try await FFmpegService.shared.convertAudio(

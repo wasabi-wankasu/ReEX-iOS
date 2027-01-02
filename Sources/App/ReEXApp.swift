@@ -84,6 +84,7 @@ struct ReEXApp: App {
                     _ = LibraryMaintenanceService.shared.purgeExpiredTrash(context: modelContainer.mainContext)
                     _ = await DataFolderService.shared.syncDataFolders(context: modelContainer.mainContext)
                     _ = await LibraryMaintenanceService.shared.runDailyAutoRepairIfNeeded(context: modelContainer.mainContext)
+                    _ = await CreatorJSONService.shared.backfillMissingCreatorAvatars(context: modelContainer.mainContext, maxCount: 8)
                     DataFolderService.shared.saveAutoBackupSnapshot(context: modelContainer.mainContext, force: true)
                 }
                 .onChange(of: scenePhase) { _, phase in

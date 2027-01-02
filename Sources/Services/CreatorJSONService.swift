@@ -9,7 +9,7 @@ final class CreatorJSONService {
     static let shared = CreatorJSONService()
     private init() {}
 
-    /// Creates or updates a CreatorProfile from generic media metadata.
+    /// Creates or updates a CreatorProfile from generic media metadata and fetches channel avatar automatically.
     func upsertCreator(
         name: String,
         channelId: String?,
@@ -22,23 +22,37 @@ final class CreatorJSONService {
         let stableUID = makeStableUID(platform: platform, channelId: channelId, uploaderId: channelId, name: safeName)
 
         let descriptor = FetchDescriptor<CreatorProfile>(predicate: #Predicate { $0.uid == stableUID })
+        let target: CreatorProfile
         if let existing = try? context.fetch(descriptor).first {
             existing.name = safeName
+            if let cid = channelId, !cid.isEmpty, (existing.channelId?.isEmpty ?? true) {
+                existing.channelId = cid
+            }
             if let chUrl = channelURL, !chUrl.isEmpty { existing.channelURL = chUrl }
             existing.updatedAt = Date()
-            return existing.uid
+            target = existing
+        } else {
+            let creator = CreatorProfile(
+                uid: stableUID,
+                name: safeName,
+                channelId: channelId,
+                channelURL: channelURL,
+                bio: "",
+                tags: [platform.rawValue]
+            )
+            context.insert(creator)
+            target = creator
         }
 
-        let creator = CreatorProfile(
-            uid: stableUID,
-            name: safeName,
-            channelId: channelId,
-            channelURL: channelURL,
-            bio: "",
-            tags: [platform.rawValue]
-        )
-        context.insert(creator)
-        return creator.uid
+        if target.localAvatarURL == nil {
+            let cid = target.channelId ?? channelId
+            let curl = target.channelURL ?? channelURL
+            let cname = target.name
+            Task { @MainActor in
+                await self.fetchAndSaveChannelAvatar(for: target, channelId: cid, channelURL: curl, artistName: cname, context: context)
+            }
+        }
+        return target.uid
     }
 
     /// Creates or updates a CreatorProfile with explicit avatar and bio metadata.
@@ -56,6 +70,7 @@ final class CreatorJSONService {
         let profile: CreatorProfile
         if let existing = try? context.fetch(descriptor).first {
             existing.name = name
+            if let cid = channelId, !cid.isEmpty, (existing.channelId?.isEmpty ?? true) { existing.channelId = cid }
             if let chURL = channelURL { existing.channelURL = chURL }
             if let av = avatarURL, existing.avatarURL == nil { existing.avatarURL = av }
             if let bio, !bio.isEmpty, existing.bio.isEmpty {
@@ -78,15 +93,76 @@ final class CreatorJSONService {
         }
         try? context.save()
 
-        if profile.localAvatarFileName == nil, let av = avatarURL ?? profile.avatarURL {
-            Task { await self.downloadAvatarImage(urlString: av, for: profile, context: context) }
+        if profile.localAvatarURL == nil {
+            if let av = avatarURL ?? profile.avatarURL, !av.isEmpty {
+                Task { await self.downloadAvatarImage(urlString: av, for: profile, context: context) }
+            } else {
+                Task {
+                    await self.fetchAndSaveChannelAvatar(
+                        for: profile,
+                        channelId: profile.channelId ?? channelId,
+                        channelURL: profile.channelURL ?? channelURL,
+                        artistName: profile.name,
+                        context: context
+                    )
+                }
+            }
         }
         return profile
     }
 
+    func fetchAndSaveChannelAvatar(
+        for creator: CreatorProfile,
+        channelId: String?,
+        channelURL: String?,
+        artistName: String?,
+        context: ModelContext
+    ) async {
+        guard creator.localAvatarURL == nil else { return }
+        if let existingRemote = creator.avatarURL, !existingRemote.isEmpty {
+            await downloadAvatarImage(urlString: existingRemote, for: creator, context: context)
+            if creator.localAvatarURL != nil { return }
+        }
+        if let resolved = await InnerTubeService.shared.fetchChannelAvatarURL(
+            channelId: channelId ?? creator.channelId,
+            channelURL: channelURL ?? creator.channelURL,
+            artistName: artistName ?? creator.name
+        ) {
+            creator.avatarURL = resolved
+            await downloadAvatarImage(urlString: resolved, for: creator, context: context)
+        }
+    }
+
+    /// Backfills missing channel avatars for existing creators in the library (used by "今すぐ修復" and startup maintenance).
+    @discardableResult
+    func backfillMissingCreatorAvatars(context: ModelContext, maxCount: Int = 25) async -> Int {
+        guard !AppPreferences.shared.offlineModeEnabled else { return 0 }
+        let creators = (try? context.fetch(FetchDescriptor<CreatorProfile>())) ?? []
+        let missing = creators.filter { $0.localAvatarURL == nil && !$0.name.isEmpty && $0.name != "Unknown" && $0.name != "Unknown Artist" }
+        var filled = 0
+        for creator in missing.prefix(maxCount) {
+            await fetchAndSaveChannelAvatar(
+                for: creator,
+                channelId: creator.channelId,
+                channelURL: creator.channelURL,
+                artistName: creator.name,
+                context: context
+            )
+            if creator.localAvatarURL != nil {
+                filled += 1
+            }
+        }
+        if filled > 0 {
+            try? context.save()
+        }
+        return filled
+    }
+
     func downloadAvatarImage(urlString: String, for creator: CreatorProfile, context: ModelContext) async {
         guard let url = URL(string: urlString),
-              let (data, _) = try? await URLSession.shared.data(from: url),
+              let (data, resp) = try? await URLSession.shared.data(from: url),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
               !data.isEmpty else { return }
         let fileName = "\(creator.uid)_avatar.jpg"
         let dest = StoragePaths.artworkDirectory.appendingPathComponent(fileName)

@@ -56,6 +56,7 @@ struct LibraryView: View {
     @State private var trackToAddToPlaylist: MediaItem?
     @State private var trackToMoveFolder: MediaItem?
     @State private var visitedSegments: Set<Segment> = [.tracks]
+    @State private var selectedSmartPlaylist: SmartAutoPlaylistKind?
 
     private var activeTracks: [MediaItem] {
         tracks.filter { !$0.isInTrash }
@@ -69,6 +70,30 @@ struct LibraryView: View {
 
     private var lockedFolderUIDs: Set<String> {
         Set(folders.filter { $0.isLocked }.map { $0.uid })
+    }
+
+    private func smartPlaylistTracks(for kind: SmartAutoPlaylistKind) -> [MediaItem] {
+        let locked = lockedFolderUIDs
+        let unlocked = activeTracks.filter { track in
+            if let fid = track.folderUID, locked.contains(fid) { return false }
+            return true
+        }
+        switch kind {
+        case .mostPlayed:
+            return Array(
+                unlocked
+                    .filter { $0.playCount > 0 }
+                    .sorted { lhs, rhs in
+                        if lhs.playCount != rhs.playCount { return lhs.playCount > rhs.playCount }
+                        return (lhs.lastPlayedAt ?? .distantPast) > (rhs.lastPlayedAt ?? .distantPast)
+                    }
+                    .prefix(25)
+            )
+        case .recentlyAdded:
+            return Array(unlocked.prefix(30))
+        case .favorites:
+            return unlocked.filter { $0.isFavorite }
+        }
     }
 
     private func buildTrackMap() -> [String: MediaItem] {
@@ -329,6 +354,9 @@ struct LibraryView: View {
                 TrackFolderPickerSheet(track: track, folders: folders)
                     .presentationDetents([.medium])
             }
+            .sheet(item: $selectedSmartPlaylist) { kind in
+                SmartPlaylistDetailSheet(kind: kind, tracks: smartPlaylistTracks(for: kind))
+            }
             .alert("新規プレイリスト", isPresented: $showNewPlaylistAlert) {
                 TextField("プレイリスト名", text: $newItemName)
                 Button("作成") {
@@ -472,6 +500,11 @@ struct LibraryView: View {
                 .padding(.top, 4)
                 .padding(.bottom, 10)
 
+                if !activeTracks.isEmpty && searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    smartPlaylistsStrip
+                        .padding(.bottom, 12)
+                }
+
                 HStack {
                     Text("トラック (\(items.count))")
                         .font(.caption.weight(.bold))
@@ -603,11 +636,121 @@ struct LibraryView: View {
         }
     }
 
+    private var smartPlaylistsStrip: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("スマートプレイリスト")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(ReEXTheme.textSecondary)
+                .padding(.horizontal, 12)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(SmartAutoPlaylistKind.allCases) { kind in
+                        let list = smartPlaylistTracks(for: kind)
+                        Button {
+                            selectedSmartPlaylist = kind
+                        } label: {
+                            HStack(spacing: 10) {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(kind.tintColor.opacity(0.22))
+                                    Image(systemName: kind.icon)
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(kind.tintColor)
+                                }
+                                .frame(width: 38, height: 38)
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(kind.title)
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    Text("\(list.count)曲")
+                                        .font(.caption2)
+                                        .foregroundStyle(ReEXTheme.textSecondary)
+                                }
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(ReEXTheme.surface)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(kind.tintColor.opacity(0.28), lineWidth: 1)
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+            }
+        }
+    }
+
     private var playlistsScrollView: some View {
         // Compute lookup dictionary ONCE outside ForEach (eliminates O(playlists * tracks^2) stutter!)
         let map = buildTrackMap()
         return ScrollView {
             LazyVStack(spacing: 0) {
+                HStack {
+                    Text("スマートプレイリスト（自動更新）")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(ReEXTheme.textSecondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+
+                ForEach(SmartAutoPlaylistKind.allCases) { kind in
+                    let list = smartPlaylistTracks(for: kind)
+                    Button {
+                        selectedSmartPlaylist = kind
+                    } label: {
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(kind.tintColor.opacity(0.22))
+                                Image(systemName: kind.icon)
+                                    .font(.title3.weight(.bold))
+                                    .foregroundStyle(kind.tintColor)
+                            }
+                            .frame(width: 52, height: 52)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(kind.title)
+                                    .font(.headline)
+                                    .foregroundStyle(.white)
+                                Text("\(kind.subtitle) · \(list.count)曲")
+                                    .font(.caption)
+                                    .foregroundStyle(ReEXTheme.textSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption)
+                                .foregroundStyle(ReEXTheme.textSecondary)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Divider()
+                        .overlay(Color.white.opacity(0.06))
+                        .padding(.leading, 76)
+                }
+
+                HStack {
+                    Text("マイプレイリスト (\(playlists.count))")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(ReEXTheme.textSecondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
+
                 ForEach(playlists) { pl in
                     let urls = mosaicURLs(for: pl, map: map)
                     NavigationLink(value: pl) {
@@ -1339,3 +1482,203 @@ struct ReEXTrashSheet: View {
         }
     }
 }
+
+// MARK: - Smart Auto-Playlists (よく聴く Top 25 / 最近追加した曲 / お気に入り)
+
+enum SmartAutoPlaylistKind: String, CaseIterable, Identifiable {
+    case mostPlayed
+    case recentlyAdded
+    case favorites
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .mostPlayed: return "よく聴く Top 25"
+        case .recentlyAdded: return "最近追加した曲"
+        case .favorites: return "お気に入り"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .mostPlayed: return "再生回数が多い順"
+        case .recentlyAdded: return "最新 30 曲"
+        case .favorites: return "ハートを付けた曲"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .mostPlayed: return "flame.fill"
+        case .recentlyAdded: return "clock.badge.checkmark.fill"
+        case .favorites: return "heart.fill"
+        }
+    }
+
+    var tintColor: Color {
+        switch self {
+        case .mostPlayed: return Color(hex: 0xFF6B35)
+        case .recentlyAdded: return ReEXTheme.accent
+        case .favorites: return Color(hex: 0xFF3B7F)
+        }
+    }
+}
+
+struct SmartPlaylistDetailSheet: View {
+    let kind: SmartAutoPlaylistKind
+    let tracks: [MediaItem]
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @EnvironmentObject private var player: PlayerManager
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    // Header Card
+                    VStack(spacing: 12) {
+                        HStack(spacing: 14) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .fill(kind.tintColor.opacity(0.22))
+                                Image(systemName: kind.icon)
+                                    .font(.system(size: 28, weight: .bold))
+                                    .foregroundStyle(kind.tintColor)
+                            }
+                            .frame(width: 64, height: 64)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(kind.title)
+                                    .font(.title3.weight(.bold))
+                                    .foregroundStyle(.white)
+                                Text("\(kind.subtitle) · \(tracks.count)曲")
+                                    .font(.caption)
+                                    .foregroundStyle(ReEXTheme.textSecondary)
+                            }
+                            Spacer()
+                        }
+
+                        HStack(spacing: 10) {
+                            Button {
+                                if let first = tracks.first {
+                                    player.play(track: first, in: tracks)
+                                }
+                            } label: {
+                                Label("すべて再生", systemImage: "play.fill")
+                                    .font(.subheadline.weight(.bold))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 44)
+                                    .background(ReEXTheme.accentGradient)
+                                    .foregroundStyle(.black)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(tracks.isEmpty)
+
+                            Button {
+                                player.playShuffled(list: tracks)
+                            } label: {
+                                Label("シャッフル", systemImage: "shuffle")
+                                    .font(.subheadline.weight(.bold))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 44)
+                                    .background(ReEXTheme.surfaceElevated)
+                                    .foregroundStyle(.white)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(tracks.isEmpty)
+                        }
+                    }
+                    .padding(14)
+
+                    if tracks.isEmpty {
+                        VStack(spacing: 10) {
+                            Image(systemName: kind.icon)
+                                .font(.largeTitle)
+                                .foregroundStyle(kind.tintColor.opacity(0.45))
+                            Text("該当する曲がまだありません")
+                                .font(.subheadline)
+                                .foregroundStyle(ReEXTheme.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 60)
+                    } else {
+                        ForEach(Array(tracks.enumerated()), id: \.element.uid) { idx, track in
+                            HStack(spacing: 12) {
+                                if kind == .mostPlayed {
+                                    Text("\(idx + 1)")
+                                        .font(.caption.weight(.bold).monospacedDigit())
+                                        .foregroundStyle(idx < 3 ? kind.tintColor : ReEXTheme.textSecondary)
+                                        .frame(width: 22)
+                                }
+
+                                ArtworkThumbnailView(
+                                    url: track.activeArtworkURL,
+                                    cornerRadius: 8,
+                                    fallbackIcon: track.isVideo ? "play.rectangle.fill" : "music.note",
+                                    maxPixelSize: 120
+                                )
+                                .frame(width: 48, height: 48)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(track.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                    HStack(spacing: 6) {
+                                        Text(track.artist)
+                                            .font(.caption)
+                                            .foregroundStyle(ReEXTheme.textSecondary)
+                                            .lineLimit(1)
+                                        if kind == .mostPlayed {
+                                            Text("· \(track.playCount)回再生")
+                                                .font(.caption2.weight(.semibold))
+                                                .foregroundStyle(kind.tintColor)
+                                        }
+                                    }
+                                }
+                                Spacer(minLength: 4)
+
+                                Button {
+                                    track.isFavorite.toggle()
+                                    try? modelContext.save()
+                                } label: {
+                                    Image(systemName: track.isFavorite ? "heart.fill" : "heart")
+                                        .font(.body)
+                                        .foregroundStyle(track.isFavorite ? ReEXTheme.accent : ReEXTheme.textSecondary)
+                                        .frame(width: 40, height: 40)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                player.play(track: track, in: tracks)
+                            }
+
+                            Divider()
+                                .overlay(Color.white.opacity(0.06))
+                                .padding(.leading, kind == .mostPlayed ? 96 : 72)
+                        }
+                    }
+                }
+                .padding(.bottom, 40)
+            }
+            .background(ReEXTheme.background.ignoresSafeArea())
+            .navigationTitle(kind.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("閉じる") { dismiss() }
+                        .foregroundStyle(ReEXTheme.accent)
+                }
+            }
+        }
+    }
+}
+

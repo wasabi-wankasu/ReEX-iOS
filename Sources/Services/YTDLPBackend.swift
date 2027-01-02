@@ -871,11 +871,199 @@ final class NativeStreamingDownloader: NSObject, URLSessionDownloadDelegate, @un
         to destinationURL: URL,
         onProgress: @escaping @Sendable (Double, Int64, Int64, Double) -> Void
     ) async throws -> URL {
+        // 1. Fast 4-way parallel HTTP Range chunk downloader (bypasses single-connection CDN throttling!)
+        if let parallelURL = try await attemptParallelRangeDownload(
+            url: url,
+            headers: headers,
+            to: destinationURL,
+            onProgress: onProgress
+        ) {
+            return parallelURL
+        }
+
+        // 2. Fallback: resilient single-stream URLSessionDownloadTask
         let loader = NativeStreamingDownloader(destinationURL: destinationURL, onProgress: onProgress)
         return try await withTaskCancellationHandler {
             try await loader.start(url: url, headers: headers)
         } onCancel: {
             loader.cancel()
+        }
+    }
+
+    /// Probes `Range: bytes=0-0` to verify `206 Partial Content` + total length, then transfers
+    /// in 4 parallel 2.5 MB Range chunks directly to disk with real-time aggregated MB/s telemetry.
+    private static func attemptParallelRangeDownload(
+        url: URL,
+        headers: [String: String],
+        to destinationURL: URL,
+        onProgress: @escaping @Sendable (Double, Int64, Int64, Double) -> Void
+    ) async throws -> URL? {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 25
+        cfg.timeoutIntervalForResource = 1800
+        cfg.httpMaximumConnectionsPerHost = 6
+        let session = URLSession(configuration: cfg)
+        defer { session.finishTasksAndInvalidate() }
+
+        func buildRequest(range: String) -> URLRequest {
+            var req = URLRequest(url: url)
+            if headers["User-Agent"] == nil {
+                req.setValue(
+                    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+                    forHTTPHeaderField: "User-Agent"
+                )
+            }
+            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+            if CookieStore.isEnabled, let host = url.host, headers["Cookie"] == nil {
+                let cookies = CookieStore.httpCookies(forHost: host)
+                if !cookies.isEmpty {
+                    req.setValue(cookies.map { "\($0.name)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+                }
+            }
+            req.setValue(range, forHTTPHeaderField: "Range")
+            return req
+        }
+
+        // Quick 1-byte Range probe
+        let probeReq = buildRequest(range: "bytes=0-0")
+        guard let (_, probeResp) = try? await session.data(for: probeReq),
+              let http = probeResp as? HTTPURLResponse,
+              http.statusCode == 206,
+              let contentRange = http.value(forHTTPHeaderField: "Content-Range"),
+              let slashIdx = contentRange.lastIndex(of: "/"),
+              let totalBytes = Int64(contentRange[contentRange.index(after: slashIdx)...].trimmingCharacters(in: .whitespaces)),
+              totalBytes >= 1_500_000 else {
+            return nil
+        }
+
+        if let ct = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(), ct.contains("text/html") {
+            return nil
+        }
+
+        let fm = FileManager.default
+        try fm.createDirectory(at: destinationURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fm.fileExists(atPath: destinationURL.path) { try? fm.removeItem(at: destinationURL) }
+        fm.createFile(atPath: destinationURL.path, contents: nil)
+
+        guard let handle = try? FileHandle(forWritingTo: destinationURL) else { return nil }
+        do {
+            try handle.truncate(atOffset: UInt64(totalBytes))
+        } catch {
+            try? handle.close()
+            try? fm.removeItem(at: destinationURL)
+            return nil
+        }
+
+        let chunkSize: Int64 = 2_621_440 // 2.5 MB per Range chunk (optimal against CDN throttling)
+        var ranges: [(start: Int64, end: Int64)] = []
+        var offset: Int64 = 0
+        while offset < totalBytes {
+            let end = min(totalBytes - 1, offset + chunkSize - 1)
+            ranges.append((offset, end))
+            offset = end + 1
+        }
+
+        final class ParallelChunkState: @unchecked Sendable {
+            let lock = NSLock()
+            let handle: FileHandle
+            var writtenBytes: Int64 = 0
+            var lastSampleTime: TimeInterval = Date().timeIntervalSinceReferenceDate
+            var lastSampleBytes: Int64 = 0
+            var smoothedBPS: Double = 0
+            var lastReportTime: TimeInterval = 0
+            var nextIndex = 0
+            let ranges: [(start: Int64, end: Int64)]
+            let totalBytes: Int64
+            let onProgress: @Sendable (Double, Int64, Int64, Double) -> Void
+
+            init(handle: FileHandle, ranges: [(start: Int64, end: Int64)], totalBytes: Int64, onProgress: @escaping @Sendable (Double, Int64, Int64, Double) -> Void) {
+                self.handle = handle
+                self.ranges = ranges
+                self.totalBytes = totalBytes
+                self.onProgress = onProgress
+            }
+
+            func popRange() -> (start: Int64, end: Int64)? {
+                lock.lock()
+                defer { lock.unlock() }
+                guard nextIndex < ranges.count else { return nil }
+                let r = ranges[nextIndex]
+                nextIndex += 1
+                return r
+            }
+
+            func writeChunk(at start: Int64, data: Data) throws {
+                let emitPayload: (Double, Int64, Double)? = try {
+                    lock.lock()
+                    defer { lock.unlock() }
+                    try handle.seek(toOffset: UInt64(start))
+                    try handle.write(contentsOf: data)
+                    writtenBytes += Int64(data.count)
+                    let now = Date().timeIntervalSinceReferenceDate
+                    let dt = now - lastSampleTime
+                    if dt >= 0.25 {
+                        let instant = Double(max(0, writtenBytes - lastSampleBytes)) / dt
+                        smoothedBPS = smoothedBPS > 0 ? (smoothedBPS * 0.6 + instant * 0.4) : instant
+                        lastSampleTime = now
+                        lastSampleBytes = writtenBytes
+                    }
+                    let shouldEmit = (now - lastReportTime >= 0.12) || (writtenBytes >= totalBytes)
+                    guard shouldEmit else { return nil }
+                    lastReportTime = now
+                    let frac = min(1.0, max(0.0, Double(writtenBytes) / Double(totalBytes)))
+                    return (frac, writtenBytes, smoothedBPS)
+                }()
+
+                if let (frac, w, bps) = emitPayload {
+                    onProgress(frac, w, totalBytes, bps)
+                }
+            }
+        }
+
+        let state = ParallelChunkState(handle: handle, ranges: ranges, totalBytes: totalBytes, onProgress: onProgress)
+        let workerCount = min(4, ranges.count)
+
+        do {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                for _ in 0..<workerCount {
+                    group.addTask {
+                        while let chunk = state.popRange() {
+                            try Task.checkCancellation()
+                            var chunkData: Data?
+                            for attempt in 0..<3 {
+                                try Task.checkCancellation()
+                                let req = buildRequest(range: "bytes=\(chunk.start)-\(chunk.end)")
+                                if let (d, resp) = try? await session.data(for: req),
+                                   let h = resp as? HTTPURLResponse,
+                                   (h.statusCode == 206 || h.statusCode == 200),
+                                   Int64(d.count) == (chunk.end - chunk.start + 1) {
+                                    chunkData = d
+                                    break
+                                }
+                                if attempt < 2 {
+                                    try? await Task.sleep(nanoseconds: 250_000_000)
+                                }
+                            }
+                            guard let validData = chunkData else {
+                                throw NSError(domain: "ReEXParallelDL", code: -10, userInfo: [NSLocalizedDescriptionKey: "並列チャンク取得失敗"])
+                            }
+                            try state.writeChunk(at: chunk.start, data: validData)
+                        }
+                    }
+                }
+                try await group.waitForAll()
+            }
+            try handle.close()
+            return destinationURL
+        } catch is CancellationError {
+            try? handle.close()
+            try? fm.removeItem(at: destinationURL)
+            throw CancellationError()
+        } catch {
+            // Clean up partial file and let caller fall back cleanly to single-stream download
+            try? handle.close()
+            try? fm.removeItem(at: destinationURL)
+            return nil
         }
     }
 

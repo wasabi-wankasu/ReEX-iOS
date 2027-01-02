@@ -78,6 +78,9 @@ struct SearchHubView: View {
                     .environmentObject(downloadManager)
                     .environmentObject(preferences)
             }
+            .onChange(of: searchService.results.map(\.id)) { _, _ in
+                player.prefetchOnlineTracks(searchService.results)
+            }
         }
     }
 
