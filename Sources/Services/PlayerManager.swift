@@ -546,32 +546,50 @@ final class PlayerManager: NSObject, ObservableObject {
         }
     }
 
+    private var pauseIdleSleepTask: Task<Void, Never>?
+
     private func configureRemoteCommands() {
         let center = MPRemoteCommandCenter.shared()
+        center.playCommand.isEnabled = true
         center.playCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.resume() }
             return .success
         }
+        center.pauseCommand.isEnabled = true
         center.pauseCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.pause() }
             return .success
         }
+        center.togglePlayPauseCommand.isEnabled = true
         center.togglePlayPauseCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.togglePlayPause() }
             return .success
         }
+        center.nextTrackCommand.isEnabled = true
         center.nextTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.nextTrack() }
             return .success
         }
+        center.previousTrackCommand.isEnabled = true
         center.previousTrackCommand.addTarget { [weak self] _ in
             Task { @MainActor in self?.previousTrack() }
             return .success
         }
+        center.changePlaybackPositionCommand.isEnabled = true
         center.changePlaybackPositionCommand.addTarget { [weak self] event in
             guard let ev = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
             Task { @MainActor in self?.seek(to: ev.positionTime) }
             return .success
+        }
+
+        NotificationCenter.default.addObserver(
+            forName: AppPreferences.lockScreenArtworkDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.updateNowPlayingInfo()
+            }
         }
     }
 
@@ -580,22 +598,23 @@ final class PlayerManager: NSObject, ObservableObject {
         guard isPlaying else { return 0 }
         // Keep fast observer briefly during online stream startup until forward buffer ramps up
         if isStreamingOnline && (!hasBoostedForwardBuffer || isLoadingStream) {
-            return 0.35
+            return 0.4
         }
         guard isAppInForeground else { return 0 }
+        let eco = AppPreferences.shared.powerSaverModeEnabled
         if isFullPlayerPresented {
             // While watching full-screen video with HUD controls hidden, no progress bar/time is visible -> 0Hz!
             if showVideoSurface && !isFullPlayerControlsVisible {
                 return 0
             }
-            return AppPreferences.shared.powerSaverModeEnabled ? 0.5 : 0.25
+            return eco ? 1.0 : 0.25
         }
         if isAppHubDrawerVisible {
-            return 0.5
+            return eco ? 1.0 : 0.5
         }
         if isReEXVisibleOnScreen {
-            // Only MiniPlayerBar's thin progress line is on screen: 1Hz saves main-thread wakeups
-            return 1.0
+            // Only MiniPlayerBar's thin progress line is on screen: 2s in Power Saver saves main-thread wakeups
+            return eco ? 2.0 : 1.0
         }
         // User is inside Re:watch / Re:ZIP / Re:volver / Re:voice with AppHub drawer closed: zero progress UI visible -> 0Hz!
         return 0
@@ -606,7 +625,7 @@ final class PlayerManager: NSObject, ObservableObject {
     }
 
     /// Keeps video tracks enabled to avoid iOS VideoToolbox/AVPlayerLayer black-frame wedges when toggling `itemTrack.isEnabled`,
-    /// while throttling online stream resolution when no video surface is mounted (unmounted/QA1668-detached AVPlayerLayer natively halts GPU compositing).
+    /// while throttling online stream resolution when hidden or in Power Saver 720p cap mode.
     func syncVideoTrackDecodeState() {
         guard let item = player.currentItem else { return }
         let wantVideoDecode = shouldDecodeVideoFramesNow()
@@ -618,7 +637,13 @@ final class PlayerManager: NSObject, ObservableObject {
             }
         }
         if isStreamingOnline {
-            item.preferredMaximumResolution = wantVideoDecode ? .zero : CGSize(width: 160, height: 90)
+            if !wantVideoDecode {
+                item.preferredMaximumResolution = CGSize(width: 160, height: 90)
+            } else if AppPreferences.shared.powerSaverModeEnabled && AppPreferences.shared.limitOnlineVideoTo720pInPowerSaver {
+                item.preferredMaximumResolution = CGSize(width: 1280, height: 720)
+            } else {
+                item.preferredMaximumResolution = .zero
+            }
         }
     }
 
@@ -1505,11 +1530,23 @@ final class PlayerManager: NSObject, ObservableObject {
         flushCurrentPlayHistory()
         updateNowPlayingElapsedTime()
         savePlaybackState()
+
+        pauseIdleSleepTask?.cancel()
+        pauseIdleSleepTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard !Task.isCancelled, let self, !self.isPlaying else { return }
+            if self.isUsingEQEngine {
+                self.eqPlayer.suspendEngineForIdle()
+            }
+        }
     }
 
     func resume() {
         guard hasActivePlayback else { return }
+        pauseIdleSleepTask?.cancel()
+        pauseIdleSleepTask = nil
         activatePlaybackAudioSession()
+        SpatialAudioSettings.applyPreferredAudioIOBufferDuration()
         if isUsingEQEngine {
             eqPlayer.resume()
         } else {
@@ -1883,32 +1920,42 @@ final class PlayerManager: NSObject, ObservableObject {
             MPMediaItemPropertyArtist: displayArtist,
             MPMediaItemPropertyPlaybackDuration: duration > 0 ? duration : (currentTrack?.durationSeconds ?? activeOnlineItem?.duration ?? 0),
             MPNowPlayingInfoPropertyElapsedPlaybackTime: currentTime,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackRate) : 0.0
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackRate) : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: Double(playbackRate)
         ]
-        if let artURL = displayArtworkURL {
+        if !AppPreferences.shared.hideLockScreenArtwork, let artURL = displayArtworkURL {
             if let cached = ImageThumbnailCache.shared.cachedImage(for: artURL, maxPixelSize: 512) {
                 info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
             } else {
                 let targetPath = artURL.path
                 Task { [weak self] in
                     guard let image = await ImageThumbnailCache.shared.loadThumbnail(url: artURL, maxPixelSize: 512) else { return }
-                    guard let self, self.displayArtworkURL?.path == targetPath else { return }
+                    guard let self,
+                          !AppPreferences.shared.hideLockScreenArtwork,
+                          self.displayArtworkURL?.path == targetPath else { return }
                     var updated = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
                     updated[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                     MPNowPlayingInfoCenter.default().nowPlayingInfo = updated
                 }
             }
         }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = info
+        center.playbackState = isPlaying ? .playing : .paused
     }
 
     private func updateNowPlayingElapsedTime() {
-        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        let center = MPNowPlayingInfoCenter.default()
+        var info = center.nowPlayingInfo ?? [:]
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
         info[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? Double(playbackRate) : 0.0
         if duration > 0 {
             info[MPMediaItemPropertyPlaybackDuration] = duration
         }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        if AppPreferences.shared.hideLockScreenArtwork {
+            info.removeValue(forKey: MPMediaItemPropertyArtwork)
+        }
+        center.nowPlayingInfo = info
+        center.playbackState = isPlaying ? .playing : .paused
     }
 }

@@ -273,7 +273,9 @@ final class CreatorJSONService {
                 autoLoudnessNormalizationEnabled: prefs.autoLoudnessNormalizationEnabled,
                 endlessQueueEnabled: prefs.endlessQueueEnabled,
                 streamWithVideoByDefault: prefs.streamWithVideoByDefault,
-                powerSaverModeEnabled: prefs.powerSaverModeEnabled
+                powerSaverModeEnabled: prefs.powerSaverModeEnabled,
+                hideLockScreenArtwork: prefs.hideLockScreenArtwork,
+                limitOnlineVideoTo720pInPowerSaver: prefs.limitOnlineVideoTo720pInPowerSaver
             )
         )
 
@@ -643,6 +645,8 @@ final class CreatorJSONService {
             if let v = p.endlessQueueEnabled { prefs.endlessQueueEnabled = v }
             if let v = p.streamWithVideoByDefault { prefs.streamWithVideoByDefault = v }
             if let v = p.powerSaverModeEnabled { prefs.powerSaverModeEnabled = v }
+            if let v = p.hideLockScreenArtwork { prefs.hideLockScreenArtwork = v }
+            if let v = p.limitOnlineVideoTo720pInPowerSaver { prefs.limitOnlineVideoTo720pInPowerSaver = v }
             report.preferencesRestored = true
         }
 

@@ -200,7 +200,13 @@ struct RevolverRootView: View {
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .background {
                 vm.saveLastURL()
+                vm.setBrowserVisible(false)
+            } else if newPhase == .active && hub.activeModuleID == RevolverIntegratedModule.moduleID {
+                vm.setBrowserVisible(true)
             }
+        }
+        .onChange(of: hub.activeModuleID) { _, newID in
+            vm.setBrowserVisible(newID == RevolverIntegratedModule.moduleID)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willTerminateNotification)) { _ in
             vm.saveLastURL()

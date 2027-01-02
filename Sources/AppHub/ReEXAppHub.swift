@@ -389,12 +389,103 @@ private struct AppHubPressableStyle: ButtonStyle {
     }
 }
 
-// MARK: - Non-Blocking Window-Level Top-Right Swipe Recognizer
+// MARK: - Top-Level Passthrough Overlay UIWindow (Always Above All Modals & Full-Screen Views)
 
-/// Attaches a zero-delay `UIPanGestureRecognizer` to the key `UIWindow` so swiping right-to-left
-/// across the top-right navigation bar / header (even over `UINavigationBar` buttons or `WKWebView`)
-/// smoothly pulls out the App Library drawer without EVER blocking normal button taps or page scrolling.
+private final class AppHubPassthroughOverlayWindow: UIWindow {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // When the App Library drawer is closed, 100% of touches pass straight through to underlying UI
+        // (prevents any accidental taps on the right-edge handle while staying visually on top of every modal).
+        guard AppHubDrawerMotion.shared.isPresented else {
+            return nil
+        }
+        return super.hitTest(point, with: event)
+    }
+}
+
+private struct AppHubTopLevelOverlayContent: View {
+    @ObservedObject private var hub = AppHubManager.shared
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.clear
+                .allowsHitTesting(false)
+
+            // Always-on-top subtle right-edge handle cue (visual only; swipe-only activation)
+            AppHubEdgeCuePill(accentHex: hub.activeModule.accentHex)
+                .zIndex(15)
+
+            // Always-on-top swipe-out App Library + Now Playing drawer
+            AppHubDrawerOverlayHost()
+                .zIndex(30)
+        }
+        .sheet(isPresented: $hub.showAddShortcutSheet) {
+            AppHubAddShortcutSheet()
+                .presentationDetents([.medium])
+        }
+    }
+}
+
+@MainActor
+private final class AppHubOverlayWindowManager {
+    static let shared = AppHubOverlayWindowManager()
+
+    private var overlayWindow: AppHubPassthroughOverlayWindow?
+    private weak var attachedScene: UIWindowScene?
+    private var closePanRecognizer: UIPanGestureRecognizer?
+
+    private init() {}
+
+    func installIfNeeded(
+        in windowScene: UIWindowScene,
+        player: PlayerManager,
+        router: AppRouter,
+        closeTarget: AnyObject,
+        closeAction: Selector,
+        delegate: UIGestureRecognizerDelegate
+    ) {
+        if let existing = overlayWindow, attachedScene === windowScene {
+            existing.isHidden = false
+            return
+        }
+
+        let win = AppHubPassthroughOverlayWindow(windowScene: windowScene)
+        win.windowLevel = UIWindow.Level(rawValue: UIWindow.Level.statusBar.rawValue + 10)
+        win.backgroundColor = .clear
+        win.isOpaque = false
+
+        let rootView = AppHubTopLevelOverlayContent()
+            .environmentObject(player)
+            .environmentObject(router)
+        let hostVC = UIHostingController(rootView: rootView)
+        hostVC.view.backgroundColor = .clear
+        hostVC.view.isOpaque = false
+        win.rootViewController = hostVC
+        win.isHidden = false
+
+        let closePan = UIPanGestureRecognizer(target: closeTarget, action: closeAction)
+        closePan.delaysTouchesBegan = false
+        closePan.delaysTouchesEnded = false
+        closePan.cancelsTouchesInView = true
+        closePan.maximumNumberOfTouches = 1
+        closePan.delegate = delegate
+        win.addGestureRecognizer(closePan)
+
+        self.overlayWindow = win
+        self.attachedScene = windowScene
+        self.closePanRecognizer = closePan
+    }
+}
+
+// MARK: - Non-Blocking Window-Level Top-Right Swipe Recognizer (Works Over Every Sheet / FullScreenCover)
+
+/// Attaches a zero-delay `UIPanGestureRecognizer` to the key `UIWindow` AND installs the top-level
+/// `AppHubPassthroughOverlayWindow` so swiping right-to-left from the right edge opens the App Library
+/// ABOVE any active UI (including full-screen video players, sheets, readers, and WebViews) without ever
+/// blocking normal button taps or page scrolling.
 private struct AppHubWindowSwipeInstaller: UIViewRepresentable {
+    @EnvironmentObject private var player: PlayerManager
+    @EnvironmentObject private var router: AppRouter
+
     func makeCoordinator() -> Coordinator {
         Coordinator()
     }
@@ -402,14 +493,14 @@ private struct AppHubWindowSwipeInstaller: UIViewRepresentable {
     func makeUIView(context: Context) -> AppHubPassthroughProbeView {
         let view = AppHubPassthroughProbeView()
         view.onWindowAttached = { [weak coordinator = context.coordinator] window in
-            coordinator?.attach(to: window)
+            coordinator?.attach(to: window, player: player, router: router)
         }
         return view
     }
 
     func updateUIView(_ uiView: AppHubPassthroughProbeView, context: Context) {
         if let window = uiView.window {
-            context.coordinator.attach(to: window)
+            context.coordinator.attach(to: window, player: player, router: router)
         }
     }
 
@@ -419,7 +510,17 @@ private struct AppHubWindowSwipeInstaller: UIViewRepresentable {
         private var panRecognizer: UIPanGestureRecognizer?
         private var dragStartOffset: CGFloat = 0
 
-        func attach(to window: UIWindow) {
+        func attach(to window: UIWindow, player: PlayerManager, router: AppRouter) {
+            if let scene = window.windowScene {
+                AppHubOverlayWindowManager.shared.installIfNeeded(
+                    in: scene,
+                    player: player,
+                    router: router,
+                    closeTarget: self,
+                    closeAction: #selector(handlePan(_:)),
+                    delegate: self
+                )
+            }
             guard attachedWindow !== window else { return }
             if let oldPan = panRecognizer, let oldWin = attachedWindow {
                 oldWin.removeGestureRecognizer(oldPan)
@@ -441,35 +542,30 @@ private struct AppHubWindowSwipeInstaller: UIViewRepresentable {
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer,
-                  let window = attachedWindow else { return false }
-
-            // Do not trigger behind an active modal sheet / fullScreenCover / alert
-            if window.rootViewController?.presentedViewController != nil {
-                return false
-            }
+                  let window = (pan.view as? UIWindow) ?? attachedWindow else { return false }
 
             let location = pan.location(in: window)
-            if let hit = window.hitTest(location, with: nil) {
-                if hit is UISlider || hit is UISwitch {
-                    return false
-                }
-                if (hit is UITextField || hit is UITextView), hit.isFirstResponder {
-                    return false
-                }
-            }
-
             let velocity = pan.velocity(in: window)
             let motion = AppHubDrawerMotion.shared
 
             if !motion.isOpen {
-                // Opening: right-to-left horizontal swipe at the large-title right band (below top toolbar buttons, matching IMG_4769)
+                // Avoid hijacking active sliders / switches / active text editors
+                if let hit = window.hitTest(location, with: nil) {
+                    if hit is UISlider || hit is UISwitch {
+                        return false
+                    }
+                    if (hit is UITextField || hit is UITextView), hit.isFirstResponder {
+                        return false
+                    }
+                }
+                // Opening (swipe-only, works even over sheets / fullScreenCovers / full-screen video):
                 guard velocity.x < -25, abs(velocity.x) > abs(velocity.y) * 1.25 else {
                     return false
                 }
                 let safeTop = window.safeAreaInsets.top
                 let w = window.bounds.width
                 let inTitleBandRight = location.y >= (safeTop + 44) && location.y <= (safeTop + 118) && location.x >= (w * 0.42)
-                let inRightEdgeHandle = location.x >= (w - 30) && location.y >= (safeTop + 38) && location.y <= (safeTop + 150)
+                let inRightEdgeHandle = location.x >= (w - 34) && location.y >= (safeTop + 34) && location.y <= (safeTop + 165)
                 return inTitleBandRight || inRightEdgeHandle
             } else {
                 // Closing: left-to-right horizontal swipe anywhere while drawer is open
@@ -485,7 +581,7 @@ private struct AppHubWindowSwipeInstaller: UIViewRepresentable {
         }
 
         @objc private func handlePan(_ pan: UIPanGestureRecognizer) {
-            guard let window = attachedWindow else { return }
+            guard let window = (pan.view as? UIWindow) ?? attachedWindow else { return }
             let motion = AppHubDrawerMotion.shared
             let span = computeDrawerSpan(in: window)
             let translation = pan.translation(in: window)
@@ -547,9 +643,9 @@ private struct AppHubEdgeCuePill: View {
 
     var body: some View {
         Capsule()
-            .fill(Color(hex: accentHex).opacity(pulse ? 0.92 : 0.48))
+            .fill(Color(hex: accentHex).opacity(pulse ? 0.92 : 0.55))
             .frame(width: 4, height: pulse ? 38 : 30)
-            .shadow(color: Color(hex: accentHex).opacity(pulse ? 0.65 : 0.25), radius: 4)
+            .shadow(color: AppPreferences.shared.powerSaverModeEnabled ? .clear : Color(hex: accentHex).opacity(pulse ? 0.65 : 0.25), radius: 4)
             .padding(.top, 58)
             .padding(.trailing, 2.5)
             .allowsHitTesting(false)
@@ -606,15 +702,7 @@ struct ReEXRootHubView: View {
                 }
             }
 
-            // Subtle right-edge accent cue positioned below top toolbar buttons (takes 0 tap area)
-            AppHubEdgeCuePill(accentHex: hub.activeModule.accentHex)
-                .zIndex(15)
-
-            // Isolated 120Hz swipe-out App Library + Now Playing drawer
-            AppHubDrawerOverlayHost()
-                .zIndex(30)
-
-            // Zero-frame UIWindow swipe recognizer installer
+            // Installs the top-level passthrough UIWindow (handle + drawer) & swipe recognizer
             AppHubWindowSwipeInstaller()
                 .frame(width: 0, height: 0)
                 .allowsHitTesting(false)
@@ -625,10 +713,6 @@ struct ReEXRootHubView: View {
         }
         .onChange(of: hub.activeModuleID) { _, newID in
             player.isReEXVisibleOnScreen = (newID == AppHubManager.coreReEXID)
-        }
-        .sheet(isPresented: $hub.showAddShortcutSheet) {
-            AppHubAddShortcutSheet()
-                .presentationDetents([.medium])
         }
     }
 }

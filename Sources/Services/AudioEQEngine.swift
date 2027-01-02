@@ -326,6 +326,8 @@ final class AudioEQPlayer {
         scheduleFrom(seconds: startAt, autoPlay: true)
     }
 
+    private var isIdleSuspended = false
+
     func pause() {
         if playerNode.isPlaying {
             let cur = currentTime
@@ -337,8 +339,29 @@ final class AudioEQPlayer {
         }
     }
 
+    /// Fully stops CoreAudio rendering after a pause timeout (e.g. 10s) to eliminate standby battery/heat
+    /// while preserving `audioFile` and `startFrameOffset` for instant resume (including from lock screen).
+    func suspendEngineForIdle() {
+        guard audioFile != nil, !playerNode.isPlaying else { return }
+        scheduleToken = UUID()
+        if isEngineConfigured {
+            playerNode.stop()
+        }
+        if engine.isRunning {
+            engine.stop()
+        }
+        isIdleSuspended = true
+    }
+
     func resume() {
         guard audioFile != nil else { return }
+        SpatialAudioSettings.applyPreferredAudioIOBufferDuration()
+        if isIdleSuspended {
+            isIdleSuspended = false
+            let resumeSec = sampleRate > 0 ? Double(startFrameOffset) / sampleRate : 0
+            scheduleFrom(seconds: resumeSec, autoPlay: true)
+            return
+        }
         if !engine.isRunning {
             engine.prepare()
             do {
@@ -356,6 +379,7 @@ final class AudioEQPlayer {
     func seek(to seconds: Double) {
         guard audioFile != nil else { return }
         let wasPlaying = playerNode.isPlaying
+        isIdleSuspended = false
         scheduleFrom(seconds: seconds, autoPlay: wasPlaying)
     }
 

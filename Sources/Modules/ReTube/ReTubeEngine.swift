@@ -1059,6 +1059,12 @@ final class ReTubeViewModel: NSObject, ObservableObject, WKNavigationDelegate, W
           video.retube-zoom-fill {
             object-fit: cover !important;
           }
+          /* Disable silent inline feed video previews (saves major battery & heat while scrolling) */
+          ytm-video-preview,
+          ytm-inline-player-overlay-renderer,
+          .video-preview-container video {
+            display: none !important;
+          }
           /* Ad & Upsell suppression */
           html[data-retube-adblock="1"] ytm-promoted-sparkles-web-renderer,
           html[data-retube-adblock="1"] ytm-promoted-video-renderer,

@@ -2,6 +2,21 @@
 
 All notable changes to **Re:EX (`ReEX-iOS`)** will be documented in this file.
 
+## [1.0.4] - 2027-01-02
+
+### Added & Improved
+- **Always-On-Top App Library Overlay Window** (`ReEXAppHub.swift`):
+  - Moved the App Library right-edge handle and swipe-out drawer into a dedicated passthrough `UIWindow` (`windowLevel = .statusBar + 10`) so it stays above every sheet, `fullScreenCover`, full-screen video player, reader, and alert.
+  - Swipe-only activation with 100% touch passthrough when closed (zero accidental taps) and preserves open sheets/full-player modals when switching modules.
+- **Deep Battery & Thermal Optimization**:
+  - **Cool 5.1ch Spatial Audio** (`SpatialAudioEngine.swift`, `SpatialAudioSheetView.swift`): Fast Padé soft-clipper, 64-sample block 8D trig caching, unused-stage bypass, 2-comb eco reverb, and widened 23ms CoreAudio IO buffer (`~4x` fewer real-time audio thread wakeups).
+  - **10-Second Audio Idle Auto-Sleep** (`AudioEQEngine.swift`, `PlayerManager.swift`): Fully stops `AVAudioEngine` 10 seconds after pause for near-zero standby power draw while instantly resuming from the exact sample.
+  - **WebView & Tab Power Saving** (`BrowserViewModel.swift`, `RevolverRootView.swift`, `ReTubeEngine.swift`, `ReTubeModule.swift`): Immediate `setAllMediaPlaybackSuspended(true)` on hidden WebViews/tabs, automatic sleep of inactive Re:volver tabs beyond the 2 most recent, and disabled silent feed auto-play thumbnail videos in Re:Tube.
+  - **OLED Pure Black & Throttled Wakeups** (`Theme.swift`, `ReEXApp.swift`, `PlayerManager.swift`, `SettingsView.swift`): Switches to OLED `#000000` background in Power Saver mode, throttles progress observers (`1s`/`2s`) & foreground auto-sync (`5 min`), and adds an optional 720p cap for online video playback.
+- **Compact Lock Screen Controls & Reliable Play/Pause** (`PlayerManager.swift`, `AppPreferences.swift`):
+  - Explicitly enables all `MPRemoteCommandCenter` commands and syncs `MPNowPlayingInfoCenter.playbackState` on play/pause/resume so lock screen Play/Pause works reliably even after audio idle sleep.
+  - Omits lock screen artwork by default (`hideLockScreenArtwork`, configurable in Settings) to prevent iOS from expanding artwork to full-screen on the lock screen.
+
 ## [1.0.3] - 2027-01-01
 
 ### Added & Improved

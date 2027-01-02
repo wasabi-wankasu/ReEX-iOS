@@ -17,12 +17,15 @@ final class BrowserTab: Identifiable, ObservableObject {
     @Published var isLoading: Bool = false
     @Published var estimatedProgress: Double = 0.0
     @Published var isPatchedPageActive: Bool = false
+    @Published var isSleeping: Bool = false
+    var lastActiveAt: Date = Date()
 
     init(id: UUID = UUID(), webView: WKWebView, title: String = "新しいタブ", url: URL? = nil) {
         self.id = id
         self.webView = webView
         self.title = title
         self.url = url
+        self.lastActiveAt = Date()
     }
 
     var displayTitle: String {

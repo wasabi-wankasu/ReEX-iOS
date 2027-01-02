@@ -59,7 +59,9 @@ struct ReTubeRootView: View {
     @FocusState private var isSearchFocused: Bool
 
     private static let accent = Color(hex: 0xFF2D55)
-    private static let bgDark = Color(hex: 0x0F0F0F)
+    private var bgColor: Color {
+        preferences.powerSaverModeEnabled ? Color.black : Color(hex: 0x0F0F0F)
+    }
 
     private var shouldKeepWebViewInWindow: Bool {
         if hub.activeModuleID == ReTubeIntegratedModule.moduleID {
@@ -73,7 +75,7 @@ struct ReTubeRootView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            Self.bgDark.ignoresSafeArea()
+            bgColor.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 if !vm.isTopBarHidden || isSearchActive {
@@ -110,6 +112,9 @@ struct ReTubeRootView: View {
                     player?.pause()
                 }
             }
+        }
+        .onChange(of: shouldKeepWebViewInWindow) { _, keepAlive in
+            vm.webView.setAllMediaPlaybackSuspended(!keepAlive)
         }
         .sheet(isPresented: $showSettings) {
             ReTubeSettingsSheet(vm: vm)
@@ -275,7 +280,7 @@ struct ReTubeRootView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .background(Self.bgDark.opacity(0.98))
+        .background(bgColor.opacity(0.98))
         .overlay(
             Rectangle()
                 .fill(Color.white.opacity(0.07))
@@ -431,7 +436,7 @@ struct ReTubeRootView: View {
         .padding(.horizontal, 4)
         .padding(.top, 4)
         .padding(.bottom, 4)
-        .background(vm.isOnShortsPage ? Color.black.opacity(0.94) : Self.bgDark.opacity(0.98))
+        .background(vm.isOnShortsPage ? Color.black.opacity(0.94) : bgColor.opacity(0.98))
         .overlay(
             Rectangle()
                 .fill(Color.white.opacity(0.08))

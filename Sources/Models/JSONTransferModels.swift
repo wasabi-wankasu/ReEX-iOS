@@ -138,6 +138,8 @@ struct PreferencesJSONDTO: Codable {
     var endlessQueueEnabled: Bool?
     var streamWithVideoByDefault: Bool?
     var powerSaverModeEnabled: Bool?
+    var hideLockScreenArtwork: Bool? = nil
+    var limitOnlineVideoTo720pInPowerSaver: Bool? = nil
 }
 
 /// Summary returned after restoring a backup JSON or full uncompressed ZIP archive.

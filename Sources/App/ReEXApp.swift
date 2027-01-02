@@ -93,7 +93,8 @@ struct ReEXApp: App {
                         DataFolderService.shared.saveAutoBackupSnapshot(context: modelContainer.mainContext, force: true)
                     } else if phase == .active {
                         let now = Date()
-                        if now.timeIntervalSince(lastForegroundSyncAt) >= 60 {
+                        let minSyncInterval: TimeInterval = AppPreferences.shared.powerSaverModeEnabled ? 300 : 60
+                        if now.timeIntervalSince(lastForegroundSyncAt) >= minSyncInterval {
                             lastForegroundSyncAt = now
                             Task {
                                 _ = await DataFolderService.shared.syncDataFolders(context: modelContainer.mainContext)

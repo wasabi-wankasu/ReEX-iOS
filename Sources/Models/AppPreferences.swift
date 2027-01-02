@@ -83,8 +83,30 @@ final class AppPreferences: ObservableObject {
         didSet {
             UserDefaults.standard.set(powerSaverModeEnabled, forKey: Keys.powerSaverModeEnabled)
             persistToFile()
+            SpatialAudioSettings.shared.syncEcoModeWithPreferences()
+            NotificationCenter.default.post(name: Self.powerSaverDidChangeNotification, object: nil)
         }
     }
+
+    /// Prevents iOS lock screen from expanding track artwork to full-screen while keeping compact playback controls.
+    @Published var hideLockScreenArtwork: Bool {
+        didSet {
+            UserDefaults.standard.set(hideLockScreenArtwork, forKey: Keys.hideLockScreenArtwork)
+            persistToFile()
+            NotificationCenter.default.post(name: Self.lockScreenArtworkDidChangeNotification, object: nil)
+        }
+    }
+
+    /// Caps online video streaming resolution to 720p when Power Saver mode is enabled to reduce decode heat & battery drain.
+    @Published var limitOnlineVideoTo720pInPowerSaver: Bool {
+        didSet {
+            UserDefaults.standard.set(limitOnlineVideoTo720pInPowerSaver, forKey: Keys.limitOnlineVideoTo720pInPowerSaver)
+            persistToFile()
+        }
+    }
+
+    static let powerSaverDidChangeNotification = Notification.Name("ReEXPowerSaverDidChange")
+    static let lockScreenArtworkDidChangeNotification = Notification.Name("ReEXLockScreenArtworkDidChange")
 
     private enum Keys {
         static let defaultAudioFormat = "reex_pref_default_audio_format"
@@ -97,6 +119,8 @@ final class AppPreferences: ObservableObject {
         static let endlessQueueEnabled = "reex_pref_endless_queue"
         static let streamWithVideoByDefault = "reex_pref_stream_with_video_by_default"
         static let powerSaverModeEnabled = "reex_pref_power_saver_mode"
+        static let hideLockScreenArtwork = "reex_pref_hide_lockscreen_artwork"
+        static let limitOnlineVideoTo720pInPowerSaver = "reex_pref_limit_720p_power_saver"
     }
 
     private var fileURL: URL {
@@ -134,6 +158,8 @@ final class AppPreferences: ObservableObject {
         self.endlessQueueEnabled = fileDTO?.endlessQueueEnabled ?? (ud.object(forKey: Keys.endlessQueueEnabled) as? Bool ?? true)
         self.streamWithVideoByDefault = fileDTO?.streamWithVideoByDefault ?? (ud.object(forKey: Keys.streamWithVideoByDefault) as? Bool ?? true)
         self.powerSaverModeEnabled = fileDTO?.powerSaverModeEnabled ?? (ud.object(forKey: Keys.powerSaverModeEnabled) as? Bool ?? true)
+        self.hideLockScreenArtwork = fileDTO?.hideLockScreenArtwork ?? (ud.object(forKey: Keys.hideLockScreenArtwork) as? Bool ?? true)
+        self.limitOnlineVideoTo720pInPowerSaver = fileDTO?.limitOnlineVideoTo720pInPowerSaver ?? (ud.object(forKey: Keys.limitOnlineVideoTo720pInPowerSaver) as? Bool ?? true)
 
         self.isBootstrapping = false
         if fileDTO == nil {
@@ -153,7 +179,9 @@ final class AppPreferences: ObservableObject {
             autoLoudnessNormalizationEnabled: autoLoudnessNormalizationEnabled,
             endlessQueueEnabled: endlessQueueEnabled,
             streamWithVideoByDefault: streamWithVideoByDefault,
-            powerSaverModeEnabled: powerSaverModeEnabled
+            powerSaverModeEnabled: powerSaverModeEnabled,
+            hideLockScreenArtwork: hideLockScreenArtwork,
+            limitOnlineVideoTo720pInPowerSaver: limitOnlineVideoTo720pInPowerSaver
         )
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]

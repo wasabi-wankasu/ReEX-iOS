@@ -5,10 +5,20 @@ import SwiftUI
 import UIKit
 
 enum ReEXTheme {
-    // Original Re:EX Obsidian & Indigo dark palette
-    static let background = Color(hex: 0x0A0D12)
-    static let surface = Color(hex: 0x131822)
-    static let surfaceElevated = Color(hex: 0x1C2432)
+    private static var isPowerSaverOLED: Bool {
+        (UserDefaults.standard.object(forKey: "reex_pref_power_saver_mode") as? Bool) ?? true
+    }
+
+    // Original Re:EX Obsidian & Indigo dark palette (OLED pure black in Power Saver mode)
+    static var background: Color {
+        isPowerSaverOLED ? Color.black : Color(hex: 0x0A0D12)
+    }
+    static var surface: Color {
+        isPowerSaverOLED ? Color(hex: 0x0B0E14) : Color(hex: 0x131822)
+    }
+    static var surfaceElevated: Color {
+        isPowerSaverOLED ? Color(hex: 0x141923) : Color(hex: 0x1C2432)
+    }
     static let accent = Color(hex: 0x6366F1)       // Re:EX Electric Indigo
     static let accentDeep = Color(hex: 0x8B5CF6)   // Re:EX Vivid Violet
     static let textPrimary = Color.white

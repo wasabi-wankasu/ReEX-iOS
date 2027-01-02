@@ -95,12 +95,12 @@ struct SpatialAudioSheetView: View {
                     )
                     .frame(width: 112, height: 112)
 
-                // LFE Glow
+                // LFE Glow (skip GPU blur in Power Saver mode to keep device cool)
                 if spatial.isEnabled && spatial.lfeBass > 0.05 {
                     Circle()
                         .fill(ReEXTheme.accent.opacity(Double(min(spatial.lfeBass, 1.5)) * 0.14))
                         .frame(width: 84 + CGFloat(spatial.lfeBass) * 32, height: 84 + CGFloat(spatial.lfeBass) * 32)
-                        .blur(radius: 10)
+                        .blur(radius: AppPreferences.shared.powerSaverModeEnabled ? 0 : 10)
                 }
 
                 // Listener center head
@@ -121,12 +121,11 @@ struct SpatialAudioSheetView: View {
                 speakerNode(label: "SL", level: spatial.surroundLevel, x: -72, y: 48)
                 speakerNode(label: "SR", level: spatial.surroundLevel, x: 72, y: 48)
 
-                // 8D Orbit indicator
-                if spatial.isEnabled && spatial.rotationSpeed > 0.01 {
+                // 8D Orbit indicator (paused in Power Saver mode to avoid continuous 60/120Hz GPU redraws)
+                if spatial.isEnabled && spatial.rotationSpeed > 0.01 && !AppPreferences.shared.powerSaverModeEnabled {
                     Circle()
                         .fill(ReEXTheme.accent)
                         .frame(width: 10, height: 10)
-                        .shadow(color: ReEXTheme.accent, radius: 6)
                         .offset(
                             x: cos(orbitAngle) * 76,
                             y: sin(orbitAngle) * 76
@@ -135,6 +134,9 @@ struct SpatialAudioSheetView: View {
                             withAnimation(.linear(duration: max(2.0, 1.0 / Double(max(spatial.rotationSpeed, 0.05)))).repeatForever(autoreverses: false)) {
                                 orbitAngle = .pi * 2
                             }
+                        }
+                        .onDisappear {
+                            orbitAngle = 0
                         }
                 }
             }

@@ -212,8 +212,20 @@ struct SettingsView: View {
                         Divider().overlay(Color.white.opacity(0.06))
                         ReEXToggle(
                             title: "省電力・低発熱モード",
-                            subtitle: "裏アプリのWeb描画休止・非表示時の映像デコード停止・5分未使用モジュールの自動解放",
+                            subtitle: "OLED黒背景・立体音響エコDSP・裏タブ/WebView休止・10秒無音休止・自動同期間引き",
                             isOn: $preferences.powerSaverModeEnabled
+                        )
+                        Divider().overlay(Color.white.opacity(0.06))
+                        ReEXToggle(
+                            title: "省電力時、オンライン動画を最大720pに制限",
+                            subtitle: "ストリーミング動画再生時の発熱とバッテリー消費を大幅削減",
+                            isOn: $preferences.limitOnlineVideoTo720pInPowerSaver
+                        )
+                        Divider().overlay(Color.white.opacity(0.06))
+                        ReEXToggle(
+                            title: "ロック画面のジャケット全画面表示を防ぐ",
+                            subtitle: "ロック画面をコンパクト再生・停止コントロールに固定（バッテリーも節約）",
+                            isOn: $preferences.hideLockScreenArtwork
                         )
                         Divider().overlay(Color.white.opacity(0.06))
 

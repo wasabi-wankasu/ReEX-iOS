@@ -221,10 +221,58 @@ final class BrowserViewModel: NSObject, ObservableObject {
     func selectTab(_ id: UUID) {
         guard let tab = tabs.first(where: { $0.id == id }) else { return }
         activeTabID = tab.id
+        tab.lastActiveAt = Date()
+
+        // Wake sleeping tab seamlessly by reloading its preserved URL
+        if tab.isSleeping {
+            tab.isSleeping = false
+            if let savedURL = tab.url {
+                tab.webView.load(URLRequest(url: savedURL))
+            }
+        }
+        tab.webView.setAllMediaPlaybackSuspended(false)
+
+        // Suspend media on every background tab and auto-sleep tabs beyond the 2 most recent in Power Saver mode
+        for other in tabs where other.id != tab.id {
+            other.webView.setAllMediaPlaybackSuspended(true)
+        }
+        sleepExcessBackgroundTabsIfNeeded(keepAwakeCount: 2)
+
         attachActiveWebView(tab.webView)
         isPatchedPageActive = tab.isPatchedPageActive
         syncNavState()
         drbcManager.syncConfigToWebView(tab.webView, isToolEnabled: apiWatcherEnabled)
+    }
+
+    func sleepExcessBackgroundTabsIfNeeded(keepAwakeCount: Int = 2) {
+        guard AppPreferences.shared.powerSaverModeEnabled else { return }
+        let sorted = tabs.sorted { $0.lastActiveAt > $1.lastActiveAt }
+        let keepIDs = Set(sorted.prefix(max(1, keepAwakeCount)).map(\.id))
+        for tab in tabs where tab.id != activeTabID && !keepIDs.contains(tab.id) && !tab.isSleeping {
+            if let liveURL = tab.webView.url, liveURL.absoluteString != "about:blank" {
+                tab.url = liveURL
+            }
+            if let liveTitle = tab.webView.title, !liveTitle.isEmpty {
+                tab.title = liveTitle
+            }
+            tab.webView.setAllMediaPlaybackSuspended(true)
+            tab.webView.stopLoading()
+            tab.webView.loadHTMLString("", baseURL: nil)
+            tab.isSleeping = true
+        }
+    }
+
+    func setBrowserVisible(_ visible: Bool) {
+        if visible {
+            if let active = tabs.first(where: { $0.id == activeTabID }) {
+                active.webView.setAllMediaPlaybackSuspended(false)
+            }
+        } else {
+            for tab in tabs {
+                tab.webView.setAllMediaPlaybackSuspended(true)
+            }
+            sleepExcessBackgroundTabsIfNeeded(keepAwakeCount: 2)
+        }
     }
 
     func closeTab(_ id: UUID) {
