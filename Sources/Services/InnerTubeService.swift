@@ -499,7 +499,10 @@ final class InnerTubeService: @unchecked Sendable {
 
     func cachedFastStream(for urlOrID: String, maxHeight: Int = 1080) async -> FastResolvedStream? {
         guard let vid = Self.extractYouTubeVideoID(from: urlOrID) else { return nil }
-        return await streamCache.get("\(vid)_\(maxHeight)") ?? await streamCache.get("\(vid)_1080") ?? await streamCache.get("\(vid)_720")
+        if let exact = await streamCache.get("\(vid)_\(maxHeight)") { return exact }
+        if maxHeight != 1080, let hd = await streamCache.get("\(vid)_1080") { return hd }
+        if maxHeight != 720, let eco = await streamCache.get("\(vid)_720") { return eco }
+        return nil
     }
 
     func invalidateStreamCache(for urlOrID: String) async {
